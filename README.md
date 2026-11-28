@@ -2,7 +2,9 @@
 
 A local-first userscript for archiving your Claude web history — Chat, cloud Code sessions, Duet, projects, artifacts and scheduled work.
 
-**v0.7.0 · Preview · Not published**
+**v0.8.0 · Public Preview · MIT**
+
+[Releases](https://github.com/dwgx/Claude-Export-Suite/releases) · [Source on GitHub](https://github.com/dwgx/Claude-Export-Suite)
 
 [简体中文](README.zh-CN.md) · [English guide](docs/USAGE.en.md) · [中文使用指南](docs/USAGE.zh-CN.md) · [Archive protocol](docs/PROTOCOL.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
@@ -14,11 +16,13 @@ A local-first userscript for archiving your Claude web history — Chat, cloud C
 
 The UI supports English and Chinese. An explicit Duet or Code collection can bootstrap from reviewed catalogue routes even when zero page responses were observed. Duet follows explicit linked Code events, not unrelated global session listings. The floating panel can be moved by dragging its header. Right-click the header to reset its position. Advanced settings, request budgets, and historical batches are separate from the primary actions.
 
+Open **Dashboard** inside the floating panel for archive overview, library, settings and aggregate diagnostics. Choose derived ZIP contents, safe pacing, or verify and package several old native ZIPs without a network read. See the English usage guide.
+
 ## Formats
 
 | Format | Contents |
 | --- | --- |
-| ZIP (recommended) | Original capture, readable Markdown, JSONL records, asset index, verified available asset bytes, coverage and SHA-256 manifest |
+| ZIP (recommended) | Original capture, coverage, SHA-256 manifest, and optional Markdown, JSONL and verified available asset files |
 | Markdown | Literal reading view of observed response records; not an original backup |
 | JSONL | Machine-readable response and item records, source pointers, omission report |
 | JSON | Original capture envelope with Base64-encoded observed response bytes and evidence |
@@ -43,7 +47,7 @@ The current version does not establish full coverage of any real account. It ret
 Node.js 22+ and Python 3.12+. No package installation required.
 
     python -B tools/build.py
-    node --test tests/test_core.cjs tests/test_collector.cjs tests/test_views.cjs
+    node --test tests/test_core.cjs tests/test_collector.cjs tests/test_views.cjs tests/test_catalog.cjs tests/test_dashboard.cjs
     python -B -m unittest discover -s tests -p "test*archive.py" -v
     python -B tools/check_release.py --source
     python -B tools/build_site.py

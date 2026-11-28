@@ -1004,3 +1004,63 @@ test('v0.7 explicit custom product picker includes current reviewed roots, but n
   for(const path of ['/api/organizations/org_fixture/chat_conversations','/v1/code/sessions','/v1/code/channels'])assert.ok(paths.includes(path),path);
   assert.ok(paths.every(p=>p.startsWith('/api/organizations')||p.startsWith('/v1/code/')));
 });
+
+
+test('v0.8 Dashboard navigation preserves selected batches and restores compact controls',async()=>{
+ const h=harness(async url=>responseFor(url,{messages:[{id:'fixture',body:'synthetic'}]}),{mount:true});
+ await mounted(h);await observe(h,API);
+ const run=captures(h)[0].run_id;
+ await until(()=>h.control('选择批次 '+run));
+ h.control('选择批次 '+run).click();
+ h.button('切换 Dashboard').click();
+ assert.equal(h.button('切换 Dashboard').getAttribute('aria-pressed'),'true');
+ h.button('Dashboard library').click();
+ assert.equal(h.button('读取已观察入口').hidden,true);
+ assert.equal(h.control('选择批次 '+run).checked,true);
+ h.button('Dashboard settings').click();
+ assert.ok(h.control('请求节奏'));assert.ok(h.control('ZIP markdown'));
+ h.button('Dashboard diagnostics').click();
+ h.button('下载无正文诊断 JSON').click();
+ await until(()=>h.downloads.length===1);
+ const report=JSON.parse(await h.downloads[0].blob.text());
+ assert.equal(report.format,'claude-export-suite-diagnostics');
+ assert.ok(!JSON.stringify(report).includes(API));assert.ok(!JSON.stringify(report).includes(run));
+ h.button('切换 Dashboard').click();
+ assert.equal(h.button('读取已观察入口').hidden,false);
+ assert.equal(h.control('选择批次 '+run).checked,true);
+});
+test('v0.8 raw-only archive skips derived files but retains all raw evidence and manifest',async()=>{
+ const h=harness(async url=>responseFor(url,{messages:[{id:'fixture',body:'synthetic body'}]}),{mount:true});
+ await mounted(h);await observe(h,API);
+ h.button('轻量原始包').click();
+ for(const k of ['markdown','jsonl','directAssets'])assert.equal(h.control('ZIP '+k).checked,false);
+ h.button('导出所选批次').click();await until(()=>h.downloads.length===1);
+ const files=core.Catalog.readStoreZip(new Uint8Array(await h.downloads[0].blob.arrayBuffer()));
+ assert.ok(files.has('capture.json'));assert.ok(files.has('SHA256SUMS'));assert.ok(files.has('coverage.json'));
+ assert.equal(files.has('records.jsonl'),false);assert.equal(files.has('readable/transcript.md'),false);
+ const coverage=JSON.parse(new TextDecoder().decode(files.get('view-coverage.json')));
+ assert.equal(coverage.requested.jsonl,false);assert.equal(coverage.records,0);
+ const bundle=await readBundle(h.downloads[0]);assert.equal(bundle.captures.length,1);
+ assert.equal(Buffer.from(bundle.captures[0].body_base64,'base64').toString(),JSON.stringify({messages:[{id:'fixture',body:'synthetic body'}]}));
+});
+test('v0.8 floating archive-set action preserves originals without additional reads',async()=>{
+ let requests=0;
+ const h=harness(async url=>{requests++;return responseFor(url,{messages:[{id:'fixture',body:'synthetic'}]});},{mount:true});
+ await mounted(h);await observe(h,API);
+ h.button('导出所选批次').click();await until(()=>h.downloads.length===1&&!h.button('导出所选批次').disabled);
+ const original=h.downloads[0].blob,before=captures(h).length;
+ h.button('切换 Dashboard').click();h.button('Dashboard library').click();
+ h.control('选择多个旧 ZIP').files=[original,original];
+ h.button('核验并打包原件').click();
+ await until(()=>h.downloads.length===2,8000);
+ const files=core.Catalog.readStoreZip(new Uint8Array(await h.downloads[1].blob.arrayBuffer()));
+ assert.deepEqual(Buffer.from(files.get('sources/source-001.zip')),Buffer.from(await original.arrayBuffer()));
+ assert.equal(requests,1);assert.equal(captures(h).length,before);
+});
+test('v0.8 new-job pacing selection persists in the job without extra implicit calls',async()=>{
+ const h=harness(async url=>responseFor(url,{data:[],next_cursor:null}),{mount:true,location:'https://claude.ai/code/session_fixture'});
+ await mounted(h);
+ const n=h.control('请求节奏');n.value='5000';n.dispatchEvent({type:'change'});
+ h.button('读取当前会话').click();const job=await jobStopped(h);
+ assert.equal(job.options.delayMs,5000);
+});

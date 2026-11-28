@@ -57,12 +57,15 @@ async function equivalentKeys(core,captures,receipts,hash){
 }
 function catalogue(core,runs,captures,snapshots,issues,receipts,keys=new Map()){
   const verified=cleanReceipts(receipts),byRun=new Map(),byId=new Map(),known=new Set(verified.flatMap(r=>r.responses)),equivalent=new Set(verified.flatMap(r=>r.equivalent));
-  for(const r of runs){if(id(r.id))byRun.set(r.id,{id:r.id,started_at:r.started_at||'',producer_version:r.producer_version||null,page_url:r.page_url||'',products:new Set(),sessions:new Set(),scopes:new Set(),unbound:false,responses:0,bytes:0,backed:0,equal_scoped:0,new_responses:0,incomplete:0,snapshots:0,issues:0,pending:0,dependencies:new Set()});}
+  for(const r of runs){if(id(r.id))byRun.set(r.id,{id:r.id,started_at:r.started_at||'',producer_version:r.producer_version||null,page_url:r.page_url||'',products:new Set(),sessions:new Set(),scopes:new Set(),unbound:false,responses:0,bytes:0,backed:0,equal_scoped:0,new_responses:0,incomplete:0,snapshots:0,issues:0,pending:0,dependencies:new Set(),product_stats:{}});}
   for(const c of captures){
     const r=byRun.get(c.run_id);if(!r)continue;
     byId.set(c.id,c.run_id);const d=endpoint(core,c);
     r.responses++;r.bytes+=integer(c.bytes,0,Number.MAX_SAFE_INTEGER)?c.bytes:0;
     const sig=signature(c);
+    const key=d?.product||"unknown",stat=r.product_stats[key]||(r.product_stats[key]={responses:0,bytes:0,incomplete:0});
+    stat.responses++;stat.bytes+=integer(c.bytes,0,Number.MAX_SAFE_INTEGER)?c.bytes:0;
+    if(!c.complete||!c.finished_at||!sig)stat.incomplete++;
     if(sig&&known.has(sig))r.backed++;else if(sig&&keys.has(c.id)&&equivalent.has(keys.get(c.id))){r.backed++;r.equal_scoped++;}else r.new_responses++;
     if(!c.complete||!c.finished_at||!sig)r.incomplete++;
     if(d){
@@ -129,6 +132,8 @@ function updateSeeds(core,captures,page,products,scope,includeArchived){
   const discovered=new Set([...seeds.values()].map(s=>core.describeEndpoint(s.url)?.product));
   return {seeds:[...seeds.values()],missing:products.filter(p=>!discovered.has(p))};
 }
+const CRC=Uint32Array.from({length:256},(_,n)=>{let c=n;for(let i=0;i<8;i++)c=c&1?0xedb88320^(c>>>1):c>>>1;return c>>>0;});
+function crc(bytes){let c=0xffffffff;for(let i=0;i<bytes.length;i++)c=CRC[(c^bytes[i])&255]^(c>>>8);return(c^0xffffffff)>>>0;}
 function safeName(n){
   return typeof n==='string'&&n.length>0&&n.length<=1024&&!n.startsWith('/')&&!n.includes('\\')&&!/^[A-Za-z]:/.test(n)&&!/[^\x20-\x7e]/.test(n)&&!n.split('/').some(p=>p===''||p==='.'||p==='..');
 }
@@ -142,16 +147,19 @@ function readStoreZip(data){
   const files=new Map(),ranges=[],names=new Set();let p=start;
   for(let i=0;i<count;i++){
     if(p+46>e||v.getUint32(p,true)!==0x02014b50)throw Error('Invalid central entry');
-    const flags=v.getUint16(p+8,true),method=v.getUint16(p+10,true),crc=v.getUint32(p+16,true),packed=v.getUint32(p+20,true),raw=v.getUint32(p+24,true);
+    const flags=v.getUint16(p+8,true),method=v.getUint16(p+10,true),crcValue=v.getUint32(p+16,true),packed=v.getUint32(p+20,true),raw=v.getUint32(p+24,true);
     const nl=v.getUint16(p+28,true),xl=v.getUint16(p+30,true),cl=v.getUint16(p+32,true),offset=v.getUint32(p+42,true);
     if(flags!==0x0800||method!==0||packed!==raw||xl||cl||v.getUint16(p+34,true)||p+46+nl>e||offset+30>start)throw Error('Unsupported or malformed ZIP member');
     const name=dec().decode(b.subarray(p+46,p+46+nl)),fold=name.toLowerCase();
     if(!safeName(name)||names.has(fold))throw Error('Unsafe or duplicate ZIP member');
     names.add(fold);p+=46+nl;
-    if(v.getUint32(offset,true)!==0x04034b50||v.getUint16(offset+6,true)!==flags||v.getUint16(offset+8,true)!==method||v.getUint32(offset+14,true)!==crc||v.getUint32(offset+18,true)!==packed||v.getUint32(offset+22,true)!==raw||v.getUint16(offset+26,true)!==nl||v.getUint16(offset+28,true))throw Error('ZIP local/central mismatch');
+    if(v.getUint32(offset,true)!==0x04034b50||v.getUint16(offset+6,true)!==flags||v.getUint16(offset+8,true)!==method||v.getUint32(offset+14,true)!==crcValue||v.getUint32(offset+18,true)!==packed||v.getUint32(offset+22,true)!==raw||v.getUint16(offset+26,true)!==nl||v.getUint16(offset+28,true))throw Error('ZIP local/central mismatch');
     const payload=offset+30+nl,end=payload+raw;
     if(end>start||dec().decode(b.subarray(offset+30,payload))!==name)throw Error('Invalid local member bounds/name');
-    ranges.push([offset,end]);files.set(name,b.subarray(payload,end));
+    const member=b.subarray(payload,end);
+    if(((v.getUint32(p-46-nl+38,true)>>>16)&0o170000)===0o120000)throw Error('ZIP symbolic link rejected');
+    if(crc(member)!==crcValue)throw Error('ZIP member CRC/digest mismatch');
+    ranges.push([offset,end]);files.set(name,member);
   }
   if(p!==e)throw Error('Extra ZIP directory data');
   let end=0;for(const [a,z] of ranges.sort((a,b)=>a[0]-b[0])){if(a!==end)throw Error('Overlapping or hidden ZIP data');end=z;}
@@ -189,4 +197,27 @@ async function verifyBackup(data,hash,core=null){
   }
   return {receipt:{version:2,archive_sha256:await hash(b),verified_at:new Date().toISOString(),responses,equivalent:[...new Set(equivalent)]},members_verified:expected.size,responses_verified:responses.length,unverified_responses:unverified,account_completeness:'unverified'};
 }
-module.exports={MAX_BACKUP_BYTES,MAX_RECEIPTS,MAX_RECEIPT_ROWS,scopeOf,signature,cleanReceipts,scopedContentKey,equivalentKeys,catalogue,filterRows,suggest,updateSeeds,readStoreZip,verifyBackup};
+const MAX_SET_BYTES=128*1048576;
+async function archiveSetEntries(input,hash,core,onProgress=()=>{}){
+  const files=Array.from(input||[]);
+  if(files.length<2||files.length>8||files.some(f=>!f||!integer(f.size,22,MAX_BACKUP_BYTES)||typeof f.arrayBuffer!=='function')||files.reduce((n,f)=>n+f.size,0)>MAX_SET_BYTES)
+    throw Error('Choose 2–8 native backup ZIPs, at most 128 MiB in total');
+  const entries=[],sources=[];
+  for(let i=0;i<files.length;i++){
+    onProgress(i,files.length);
+    const bytes=new Uint8Array(await files[i].arrayBuffer());
+    if(bytes.length!==files[i].size)throw Error('Selected file size changed');
+    const checked=await verifyBackup(bytes,hash,core);
+    const name='sources/source-'+String(i+1).padStart(3,'0')+'.zip';
+    entries.push({name,data:bytes});
+    sources.push({path:name,bytes:bytes.length,sha256:checked.receipt.archive_sha256,members_verified:checked.members_verified,responses_verified:checked.responses_verified,unverified_responses:checked.unverified_responses});
+  }
+  const manifest={format:'claude-export-suite-archive-set',version:1,source_count:sources.length,sources,account_completeness:'unverified',identity_policy:'independent sources; no semantic deduplication'};
+  entries.push({name:'archive-set.json',data:enc.encode(JSON.stringify(manifest,null,2))},
+    {name:'README.txt',data:enc.encode('Claude Export Suite - private archive set\n\nEach sources/*.zip is an unchanged, independently verified native capture. Different accounts/workspaces may be present. Open individual source reading views or run python archive.py archive-set.zip --output combined.zip for typed consolidation. This container is not a browser checkpoint or a complete account export. No files are uploaded.\n')});
+  const lines=[];for(const e of entries)lines.push(await hash(e.data)+'  '+e.name);
+  entries.push({name:'SHA256SUMS',data:enc.encode(lines.join('\n')+'\n')});
+  onProgress(files.length,files.length);
+  return {entries,manifest};
+}
+module.exports={MAX_SET_BYTES,archiveSetEntries,MAX_BACKUP_BYTES,MAX_RECEIPTS,MAX_RECEIPT_ROWS,scopeOf,signature,cleanReceipts,scopedContentKey,equivalentKeys,catalogue,filterRows,suggest,updateSeeds,readStoreZip,verifyBackup};

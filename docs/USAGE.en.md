@@ -59,3 +59,20 @@ Local library filters by product, session ID, date and response backup state. Se
 Select an actual previously downloaded native STORE ZIP to verify the member set, member SHA-256 values, and each raw response body. The shared local receipt index stores fingerprints only, not conversation bodies. Equal response bytes across runs are recognized only with explicit matching workspace, canonical URL, status, and digest; assets, incomplete and unbound records remain independently attributed. A prior verification is not a guarantee that the file still exists. Response-change suggestions do not cover every DOM or task-metadata change, and never skip a fresh cloud read or authorize raw deletion.
 
 Old/new archive files can be verified and merged offline with archive.py. Browser verification supports the native uncompressed ZIP envelope; unsupported legacy formats remain separate. Per-conversation slicing, cross-account cloud revision skipping and raw cache reclamation are not implemented. Cache management displays an estimate and protects dependencies; the two-click clear action removes only the auxiliary receipt index. Timing separates read/persistence and wait, keeping existing bounded pacing and rate-limit handling.
+
+
+## v0.8 Floating Dashboard
+
+Use Dashboard in the floating panel for a wider, in-page workspace; return to Compact mode without losing selection. Overview shows a local-index snapshot, response counts, estimated storage, observed products and selected dependencies. Refresh library is local-only. Product response counts follow endpoint classification; batch tags can overlap.
+
+Settings: choose 1 / 2 / 5 second request pacing for new jobs (never shorten server backoff; resumed jobs retain their original pacing). Select Markdown, JSONL and standalone asset files for ZIP, or choose the full / raw-only preset. Raw capture, coverage, asset index and member hashes remain mandatory. Omitted-by-choice reading views are recorded separately from failed collection.
+
+Diagnostics groups HTTP statuses, controlled issue codes and asset dispositions for the active or selected job. The downloadable aggregate diagnostic JSON excludes raw messages, URLs, identities, filenames and original error text. Review before sharing; it is not account completeness evidence.
+
+Library → Combine prior ZIPs: select 2–8 native uncompressed backup ZIPs, up to 128 MiB total. Each is independently verified and retained byte-for-byte under sources/, with archive-set.json and an outer SHA256SUMS. No account merge, cache import, network read or automatic deletion. Nested sets are rejected. Use offline archive.py for larger sets and canonical multi-source processing:
+
+    python archive.py archive-set.zip --verify
+    python archive.py archive-set.zip --output combined.zip
+    python archive.py combined.zip --verify
+
+A set is an immutable source container, not a browser checkpoint or complete account archive.

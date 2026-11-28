@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_FILES = tuple(sorted("""
 .github/workflows/test.yml
+.github/workflows/pages.yml
 .gitattributes
 .gitignore
 archive.py
@@ -46,12 +47,14 @@ src/core.cjs
 src/panel.css
 src/views.cjs
 src/catalog.cjs
+src/dashboard.cjs
 tests/test_archive.py
 tests/test_collector.cjs
 tests/test_core.cjs
 tests/test_suite_archive.py
 tests/test_views.cjs
 tests/test_catalog.cjs
+tests/test_dashboard.cjs
 tests/test_verify_archive.py
 tools/build.py
 tools/build_site.py
@@ -96,9 +99,9 @@ def verify(read):
     if errors:return errors,{}
     def txt(n):return content[n].decode('utf-8').replace('\r\n','\n')
     src=txt('src/collector-base.user.js')
-    core=txt('src/core.cjs'); views=txt('src/views.cjs');catalog=txt('src/catalog.cjs');css=txt('src/panel.css')
+    core=txt('src/core.cjs'); views=txt('src/views.cjs');catalog=txt('src/catalog.cjs');dashboard=txt('src/dashboard.cjs');css=txt('src/panel.css')
     def embedded(t):return '(() => { const module = { exports: {} };\n'+t+'\nreturn module.exports; })()'
-    expected=src.replace('__SUITE_CORE__',embedded(core)).replace('__SUITE_VIEWS__',embedded(views)).replace('__SUITE_CATALOG__',embedded(catalog)).replace('__PANEL_CSS__',json.dumps(css,ensure_ascii=False))
+    expected=src.replace('__SUITE_CORE__',embedded(core)).replace('__SUITE_VIEWS__',embedded(views)).replace('__SUITE_CATALOG__',embedded(catalog)).replace('__SUITE_DASHBOARD__',embedded(dashboard)).replace('__PANEL_CSS__',json.dumps(css,ensure_ascii=False))
     built=txt('dist/claude-export-suite.user.js')
     if built!=expected:errors.append(('dist/claude-export-suite.user.js','stale_or_modified_build'))
     head=built.split('// ==/UserScript==',1)[0]

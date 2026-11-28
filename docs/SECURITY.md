@@ -51,3 +51,8 @@ Only the exact non-secret anthropic-version date is observed in memory after a s
 ## v0.7 local index boundaries
 
 Workspace discovery uses successful current-run scoped responses or a user-started organization-directory GET. Historical workspace hints are not promoted to current account identity. Explicit multi-product selection uses reviewed roots plus current observations. Backup index metadata is origin-local and bounded, and can be changed by same-origin code; it is never authoritative for cloud reads, raw deletion or access control. Import verifies a user-selected native ZIP without extraction, network access or execution. Raw cache reclamation remains disabled pending verified complete backup and cross-tab writer/dependency proof.
+
+
+## v0.8 dashboard and archive-set boundary
+
+The expanded floating UI does not grant new origin permissions. Dashboard metrics are metadata-only local snapshots; diagnostic JSON is built from allowlisted status categories and numeric counts. Preferences contain only pacing and derived-format booleans. Selected files are explicit, bounded, verified native ZIPs; the collection preserves original ZIP bytes and identities, never writes them into browser cache or uploads them. Offline archive-set verification checks nested manifests and body hashes. No raw-cache reclamation or timestamp-only cloud skipping has been enabled.

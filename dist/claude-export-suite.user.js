@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude Export Suite
 // @namespace    claude-export-suite
-// @version      0.7.0
+// @version      0.8.0
 // @description  Claude Chat / Cloud sessions / Duet / Projects / Artifacts / Scheduled 的统一私有归档工具。只读、原文保留、断点和缺口可检查。
 // @match        https://claude.ai/*
 // @grant        none
@@ -16,7 +16,7 @@
   const Core = (() => { const module = { exports: {} };
 'use strict';
 // Pure policy, discovery and durable queue logic. Transport owns network and storage.
-const VERSION = '0.7.0';
+const VERSION = '0.8.0';
 const ORIGIN = 'https://claude.ai';
 const PRODUCTS = ['legacy_chat', 'cloud_sessions', 'duet', 'projects', 'artifacts', 'scheduled', 'unknown'];
 const BAD_SEGMENT = /^(?:auth|oauth|login|logout|credentials?|secrets?|tokens?|settings|permissions?|members|accounts|syncs?|share|mark_read|composer_notices|presence|telemetry|rum|event_logging|track|marketplaces|execute|start|stop|cancel|delete|revoke|migration|run)$/i;
@@ -788,21 +788,22 @@ function suffix(mime) {
 }
 function buildViews(bundle, bodies, options={}) {
   const max=options.maxBytes??MAX_VIEW_BYTES, assetMax=options.maxAssetBytes??MAX_ASSET_VIEW_BYTES;
+  const showMd=options.markdown!==false,showRows=options.jsonl!==false,showAssets=options.directAssets!==false;
   if(!Number.isSafeInteger(max)||max<0||max>MAX_VIEW_BYTES||!Number.isSafeInteger(assetMax)||assetMax<0||assetMax>MAX_ASSET_VIEW_BYTES)throw Error('Invalid projection budget');
   const md=['# Claude Export — reading view\n\nPrivate, derived view. All source responses are in capture.json. Content is literal, not rendered as active HTML. Coverage is not account completeness.\n'];
   const rows=[], entries=[], assets=[], omissions=[], assetFiles=new Map();
   let used=0, assetBytes=0, omitted=0, accepted=0;
   const ids=new Map(bundle.captures.map((c,i)=>[c.id,{c,i}]));
   function add(row,section) {
-    const line=JSON.stringify(row)+'\n', m=section?section+'\n\n':'';
+    const line=showRows?JSON.stringify(row)+'\n':'', m=showMd&&section?section+'\n\n':'';
     const cost=encoder.encode(line).length+encoder.encode(m).length;
     if(accepted>=MAX_VIEW_RECORDS||used+cost>max){omitted++;if(omissions.length<100)omissions.push({capture_id:row.capture_id,source_ref:row.source_ref,kind:row.kind,reason:'view_budget'});return false;}
-    rows.push(line);if(m)md.push(m);used+=cost;accepted++;return true;
+    if(line)rows.push(line);if(m)md.push(m);used+=cost;accepted++;return true;
   }
-  for(let i=0;i<bundle.captures.length;i++){
+  if(showMd||showRows)for(let i=0;i<bundle.captures.length;i++){
     const c=bundle.captures[i],bytes=bodies.get(c.id),ref='capture.json#/captures/'+i;
     const meta={kind:'response',capture_id:c.id,run_id:c.run_id,product:c.product,status:c.status,complete:c.complete,sha256:c.export_sha256||c.sha256||null,source_ref:ref,content_type:c.content_type};
-    const header='## Response '+(i+1)+'\n\nSource: '+ref+'\n\n'+literal(JSON.stringify(meta));
+    const header=showMd?'## Response '+(i+1)+'\n\nSource: '+ref+'\n\n'+literal(JSON.stringify(meta)):'';
     const mime=String(c.content_type||'').toLowerCase();
     let value, decoded, parsed=false;
     if(bytes && c.capture_kind!=='asset'){
@@ -810,7 +811,7 @@ function buildViews(bundle, bodies, options={}) {
     }
     if(parsed){
       const {envelope,items,count}=splitPayload(value);
-      if(!add({...meta,payload:envelope,collection_items:count},header+(count?'':'\n\n'+literal(blockText(value)||JSON.stringify(value,null,2))))){
+      if(!add({...meta,payload:envelope,collection_items:count},header+(!showMd||count?'':'\n\n'+literal(blockText(value)||JSON.stringify(value,null,2))))){
         omitted+=count;continue;
       }
       let n=0;
@@ -820,11 +821,11 @@ function buildViews(bundle, bodies, options={}) {
         const p=it.payload;
         const info=object(p)?Object.fromEntries(['role','sender','type','kind','uuid','id','event_id','parent_message_uuid','parent_uuid','created_at','updated_at','name','tool_use_id','model','status'].filter(k=>Object.hasOwn(p,k)).map(k=>[k,p[k]])):{};
         const row={kind:'item',capture_id:c.id,run_id:c.run_id,product:c.product,source_ref:ref+'/body_base64',body_pointer:it.path,payload:p};
-        const heading='### Record '+n+'\n\n'+literal(JSON.stringify(info))+'\n\n'+literal(blockText(p)||JSON.stringify(p,null,2));
+        const heading=showMd?'### Record '+n+'\n\n'+literal(JSON.stringify(info))+'\n\n'+literal(blockText(p)||JSON.stringify(p,null,2)):'';
         add(row,heading);
       }
     } else if(decoded!==undefined && (mime.startsWith('text/')||mime.includes('json')||mime.includes('event-stream'))){
-      add({...meta,payload_text:decoded,representation:'decoded text; may be incomplete'},header+'\n\n'+literal(decoded));
+      add({...meta,payload_text:decoded,representation:'decoded text; may be incomplete'},showMd?header+'\n\n'+literal(decoded):'');
     } else add({...meta,representation:'raw_only',bytes:c.bytes},header+'\n\nBinary, unavailable, or non-text body: see raw capture.');
   }
   // Extract only bytes proven by a matching durable capture. Never trust filenames as paths.
@@ -833,6 +834,7 @@ function buildViews(bundle, bodies, options={}) {
     let file=null,reason=a.disposition||'unknown';
     if(a.disposition==='downloaded'){
       if(!c||!bytes||c.capture_kind!=='asset'||!c.complete||a.capture_id!==c.id||!a.source_capture_id||!ids.has(a.source_capture_id)||a.source_url!==c.url||!a.sha256||a.sha256!==c.export_sha256||a.sha256!==c.sha256||a.byte_length!==bytes.length||!Number.isInteger(c.status)||c.status<200||c.status>=300||/(?:application\/json|\+json|text\/html)/i.test(c.content_type||''))reason='unverified_bytes';
+      else if(!showAssets)reason='raw_retained_direct_asset_disabled';
       else if(assetFiles.has(c.id)){file=assetFiles.get(c.id);reason='included';}
       else if(assetBytes+bytes.length>assetMax||entries.length>=2000)reason='raw_retained_direct_asset_budget';
       else {
@@ -843,13 +845,13 @@ function buildViews(bundle, bodies, options={}) {
     assets.push({asset_id:a.id||null,name:a.name||a.file_name||null,disposition:reason,source_capture_id:a.source_capture_id||null,body_capture_id:a.body_capture_id||null,sha256:a.sha256||null,byte_length:a.byte_length??null,path:file,original_verified:false});
   }
   const coverage={format:'claude-export-suite-quick-view',version:1,derived:true,raw_authoritative:true,
-    records:accepted,record_limit:MAX_VIEW_RECORDS,omitted_records:omitted,omission_examples:omissions,view_bytes:used,view_budget:max,
+    requested:{markdown:showMd,jsonl:showRows,direct_assets:showAssets},records:accepted,record_limit:MAX_VIEW_RECORDS,omitted_records:omitted,omission_examples:omissions,view_bytes:used,view_budget:max,
     direct_asset_bytes:assetBytes,asset_budget:assetMax,assets_included:assets.filter(a=>a.path).length,
     assets_not_directly_included:assets.filter(a=>!a.path).length,account_completeness:'unverified',
     note:'Quick views do not reconstruct every branch or stream into a canonical transcript. JSON numbers use JavaScript parsing; source bytes remain authoritative.'};
-  md.push('## View coverage\n\n'+literal(JSON.stringify(coverage,null,2))+'\n');
-  rows.push(JSON.stringify({kind:'view_coverage',...coverage})+'\n');
-  return {markdown:md.join('\n'),jsonl:rows.join(''),assets,entries,coverage};
+  if(showMd)md.push('## View coverage\n\n'+literal(JSON.stringify(coverage,null,2))+'\n');
+  if(showRows)rows.push(JSON.stringify({kind:'view_coverage',...coverage})+'\n');
+  return {markdown:showMd?md.join('\n'):'',jsonl:rows.join(''),assets,entries,coverage};
 }
 module.exports={buildViews,literal,splitPayload,MAX_VIEW_BYTES,MAX_ASSET_VIEW_BYTES};
 
@@ -914,12 +916,15 @@ async function equivalentKeys(core,captures,receipts,hash){
 }
 function catalogue(core,runs,captures,snapshots,issues,receipts,keys=new Map()){
   const verified=cleanReceipts(receipts),byRun=new Map(),byId=new Map(),known=new Set(verified.flatMap(r=>r.responses)),equivalent=new Set(verified.flatMap(r=>r.equivalent));
-  for(const r of runs){if(id(r.id))byRun.set(r.id,{id:r.id,started_at:r.started_at||'',producer_version:r.producer_version||null,page_url:r.page_url||'',products:new Set(),sessions:new Set(),scopes:new Set(),unbound:false,responses:0,bytes:0,backed:0,equal_scoped:0,new_responses:0,incomplete:0,snapshots:0,issues:0,pending:0,dependencies:new Set()});}
+  for(const r of runs){if(id(r.id))byRun.set(r.id,{id:r.id,started_at:r.started_at||'',producer_version:r.producer_version||null,page_url:r.page_url||'',products:new Set(),sessions:new Set(),scopes:new Set(),unbound:false,responses:0,bytes:0,backed:0,equal_scoped:0,new_responses:0,incomplete:0,snapshots:0,issues:0,pending:0,dependencies:new Set(),product_stats:{}});}
   for(const c of captures){
     const r=byRun.get(c.run_id);if(!r)continue;
     byId.set(c.id,c.run_id);const d=endpoint(core,c);
     r.responses++;r.bytes+=integer(c.bytes,0,Number.MAX_SAFE_INTEGER)?c.bytes:0;
     const sig=signature(c);
+    const key=d?.product||"unknown",stat=r.product_stats[key]||(r.product_stats[key]={responses:0,bytes:0,incomplete:0});
+    stat.responses++;stat.bytes+=integer(c.bytes,0,Number.MAX_SAFE_INTEGER)?c.bytes:0;
+    if(!c.complete||!c.finished_at||!sig)stat.incomplete++;
     if(sig&&known.has(sig))r.backed++;else if(sig&&keys.has(c.id)&&equivalent.has(keys.get(c.id))){r.backed++;r.equal_scoped++;}else r.new_responses++;
     if(!c.complete||!c.finished_at||!sig)r.incomplete++;
     if(d){
@@ -986,6 +991,8 @@ function updateSeeds(core,captures,page,products,scope,includeArchived){
   const discovered=new Set([...seeds.values()].map(s=>core.describeEndpoint(s.url)?.product));
   return {seeds:[...seeds.values()],missing:products.filter(p=>!discovered.has(p))};
 }
+const CRC=Uint32Array.from({length:256},(_,n)=>{let c=n;for(let i=0;i<8;i++)c=c&1?0xedb88320^(c>>>1):c>>>1;return c>>>0;});
+function crc(bytes){let c=0xffffffff;for(let i=0;i<bytes.length;i++)c=CRC[(c^bytes[i])&255]^(c>>>8);return(c^0xffffffff)>>>0;}
 function safeName(n){
   return typeof n==='string'&&n.length>0&&n.length<=1024&&!n.startsWith('/')&&!n.includes('\\')&&!/^[A-Za-z]:/.test(n)&&!/[^\x20-\x7e]/.test(n)&&!n.split('/').some(p=>p===''||p==='.'||p==='..');
 }
@@ -999,16 +1006,19 @@ function readStoreZip(data){
   const files=new Map(),ranges=[],names=new Set();let p=start;
   for(let i=0;i<count;i++){
     if(p+46>e||v.getUint32(p,true)!==0x02014b50)throw Error('Invalid central entry');
-    const flags=v.getUint16(p+8,true),method=v.getUint16(p+10,true),crc=v.getUint32(p+16,true),packed=v.getUint32(p+20,true),raw=v.getUint32(p+24,true);
+    const flags=v.getUint16(p+8,true),method=v.getUint16(p+10,true),crcValue=v.getUint32(p+16,true),packed=v.getUint32(p+20,true),raw=v.getUint32(p+24,true);
     const nl=v.getUint16(p+28,true),xl=v.getUint16(p+30,true),cl=v.getUint16(p+32,true),offset=v.getUint32(p+42,true);
     if(flags!==0x0800||method!==0||packed!==raw||xl||cl||v.getUint16(p+34,true)||p+46+nl>e||offset+30>start)throw Error('Unsupported or malformed ZIP member');
     const name=dec().decode(b.subarray(p+46,p+46+nl)),fold=name.toLowerCase();
     if(!safeName(name)||names.has(fold))throw Error('Unsafe or duplicate ZIP member');
     names.add(fold);p+=46+nl;
-    if(v.getUint32(offset,true)!==0x04034b50||v.getUint16(offset+6,true)!==flags||v.getUint16(offset+8,true)!==method||v.getUint32(offset+14,true)!==crc||v.getUint32(offset+18,true)!==packed||v.getUint32(offset+22,true)!==raw||v.getUint16(offset+26,true)!==nl||v.getUint16(offset+28,true))throw Error('ZIP local/central mismatch');
+    if(v.getUint32(offset,true)!==0x04034b50||v.getUint16(offset+6,true)!==flags||v.getUint16(offset+8,true)!==method||v.getUint32(offset+14,true)!==crcValue||v.getUint32(offset+18,true)!==packed||v.getUint32(offset+22,true)!==raw||v.getUint16(offset+26,true)!==nl||v.getUint16(offset+28,true))throw Error('ZIP local/central mismatch');
     const payload=offset+30+nl,end=payload+raw;
     if(end>start||dec().decode(b.subarray(offset+30,payload))!==name)throw Error('Invalid local member bounds/name');
-    ranges.push([offset,end]);files.set(name,b.subarray(payload,end));
+    const member=b.subarray(payload,end);
+    if(((v.getUint32(p-46-nl+38,true)>>>16)&0o170000)===0o120000)throw Error('ZIP symbolic link rejected');
+    if(crc(member)!==crcValue)throw Error('ZIP member CRC/digest mismatch');
+    ranges.push([offset,end]);files.set(name,member);
   }
   if(p!==e)throw Error('Extra ZIP directory data');
   let end=0;for(const [a,z] of ranges.sort((a,b)=>a[0]-b[0])){if(a!==end)throw Error('Overlapping or hidden ZIP data');end=z;}
@@ -1046,10 +1056,108 @@ async function verifyBackup(data,hash,core=null){
   }
   return {receipt:{version:2,archive_sha256:await hash(b),verified_at:new Date().toISOString(),responses,equivalent:[...new Set(equivalent)]},members_verified:expected.size,responses_verified:responses.length,unverified_responses:unverified,account_completeness:'unverified'};
 }
-module.exports={MAX_BACKUP_BYTES,MAX_RECEIPTS,MAX_RECEIPT_ROWS,scopeOf,signature,cleanReceipts,scopedContentKey,equivalentKeys,catalogue,filterRows,suggest,updateSeeds,readStoreZip,verifyBackup};
+const MAX_SET_BYTES=128*1048576;
+async function archiveSetEntries(input,hash,core,onProgress=()=>{}){
+  const files=Array.from(input||[]);
+  if(files.length<2||files.length>8||files.some(f=>!f||!integer(f.size,22,MAX_BACKUP_BYTES)||typeof f.arrayBuffer!=='function')||files.reduce((n,f)=>n+f.size,0)>MAX_SET_BYTES)
+    throw Error('Choose 2–8 native backup ZIPs, at most 128 MiB in total');
+  const entries=[],sources=[];
+  for(let i=0;i<files.length;i++){
+    onProgress(i,files.length);
+    const bytes=new Uint8Array(await files[i].arrayBuffer());
+    if(bytes.length!==files[i].size)throw Error('Selected file size changed');
+    const checked=await verifyBackup(bytes,hash,core);
+    const name='sources/source-'+String(i+1).padStart(3,'0')+'.zip';
+    entries.push({name,data:bytes});
+    sources.push({path:name,bytes:bytes.length,sha256:checked.receipt.archive_sha256,members_verified:checked.members_verified,responses_verified:checked.responses_verified,unverified_responses:checked.unverified_responses});
+  }
+  const manifest={format:'claude-export-suite-archive-set',version:1,source_count:sources.length,sources,account_completeness:'unverified',identity_policy:'independent sources; no semantic deduplication'};
+  entries.push({name:'archive-set.json',data:enc.encode(JSON.stringify(manifest,null,2))},
+    {name:'README.txt',data:enc.encode('Claude Export Suite - private archive set\n\nEach sources/*.zip is an unchanged, independently verified native capture. Different accounts/workspaces may be present. Open individual source reading views or run python archive.py archive-set.zip --output combined.zip for typed consolidation. This container is not a browser checkpoint or a complete account export. No files are uploaded.\n')});
+  const lines=[];for(const e of entries)lines.push(await hash(e.data)+'  '+e.name);
+  entries.push({name:'SHA256SUMS',data:enc.encode(lines.join('\n')+'\n')});
+  onProgress(files.length,files.length);
+  return {entries,manifest};
+}
+module.exports={MAX_SET_BYTES,archiveSetEntries,MAX_BACKUP_BYTES,MAX_RECEIPTS,MAX_RECEIPT_ROWS,scopeOf,signature,cleanReceipts,scopedContentKey,equivalentKeys,catalogue,filterRows,suggest,updateSeeds,readStoreZip,verifyBackup};
 
 return module.exports; })();
-  const VERSION = '0.7.0';
+  const Dashboard = (() => { const module = { exports: {} };
+'use strict';
+// Pure local dashboard model. Aggregate diagnostics never contain raw error
+// messages, paths, URLs, account IDs, titles, message text, or request bodies.
+const PRODUCTS=['legacy_chat','cloud_sessions','duet','projects','artifacts','scheduled','unknown'];
+const ISSUE_CODES=new Set(('api_version_required api_version_conflict resume_token_contract_unknown pagination_metadata_missing schema_error schema_mismatch response_not_complete continuation_missing cursor_cycle total_inconsistent contradictory_pagination empty_page_before_total reference_scope_rejected selected_product_source_missing project_conversations_outside_selection storage_failure storage_failed storage_or_auth_page checkpoint_failed checkpoint_limit size_limit budget budget_paused access_denied auth_required rate_limited network_failure network_error request_failed request_aborted interrupted_request capture_incomplete capture_digest_missing capture_integrity_mismatch asset_export_integrity_failed asset_http_error asset_download_failed unsupported_origin_or_path dom_size_limit dom_snapshot_failed hook_replaced no_api_responses unfinished_responses job_has_gaps recording_toggled scope_changed scope_rejected redirect_rejected redirect_out_of_scope object_budget frontier_budget').split(' '));
+const OUTCOMES=new Set(['accepted','rejected','response','pending','cancelled','network_error','interrupted']);
+const JOB_STATUS=new Set(['ready','running','paused','rate_limited','auth_required','budget_paused','blocked','storage_failed','finished_with_gaps','finished_observed']);
+const count=x=>Number.isSafeInteger(x)&&x>=0?x:0;
+const array=x=>Array.isArray(x)?x:[];
+const safeIssue=x=>ISSUE_CODES.has(x)?x:'other';
+const product=x=>PRODUCTS.includes(x)?x:'unknown';
+function groups(values,normalize){
+  const result=new Map();
+  for(const v of values){const k=normalize(v);result.set(k,(result.get(k)||0)+1);}
+  return [...result].map(([key,count])=>({key,count})).sort((a,b)=>b.count-a.count||a.key.localeCompare(b.key));
+}
+function jobSummary(job){
+  if(!job)return {status:'ready',attempts:0,accepted:0,queued:0,issues:[],outcomes:[],http:[],assets:[],coverage:'unverified',retry_after_ms:0};
+  const receipts=array(job.receipts),issues=array(job.issues),assets=array(job.assets);
+  const assetKinds=new Set(['downloaded','reference_only','unsupported_origin_or_path','redacted_reference','pending','failed','integrity_failed','cancelled','unverified_bytes']);
+  return {status:JOB_STATUS.has(job.status)?job.status:'unknown',attempts:count(job.read_count),
+    accepted:receipts.filter(r=>r?.outcome==='accepted').length,queued:array(job.queue).length,
+    issues:groups(issues.map(r=>r?.code),safeIssue),
+    outcomes:groups(receipts.map(r=>r?.outcome),v=>OUTCOMES.has(v)?v:'other'),
+    http:groups(receipts.map(r=>r?.status),v=>Number.isInteger(v)&&v>=100&&v<=599?String(v):'no_response'),
+    assets:groups(assets.map(a=>a?.disposition),v=>assetKinds.has(v)?v:'other'),
+    coverage:job.coverage==='partial'?'partial':'unverified',retry_after_ms:count(job.not_before)};
+}
+function summarize(rows,selected,currentRun){
+  const items=array(rows),selection=new Set(array(selected)),chosen=items.filter(r=>selection.has(r.id));
+  const totals={batches:items.length,responses:0,bytes:0,backed:0,unverified:0,pending:0,issues:0,incomplete:0};
+  const products=PRODUCTS.filter(p=>p!=='unknown').map(key=>({key,batches:0,responses:0,bytes:0,incomplete:0}));
+  const byProduct=new Map(products.map(p=>[p.key,p]));
+  let selectedBytes=0,selectedPending=0,missingDeps=0;
+  const deps=new Set();
+  for(const r of items){
+    for(const key of ['responses','bytes','backed','pending','issues','incomplete'])totals[key]+=count(r[key]);
+    totals.unverified+=count(r.new_responses);
+    for(const key of new Set(array(r.products))){const p=byProduct.get(key);if(p)p.batches++;}
+    for(const [key,v] of Object.entries(r.product_stats||{})){
+      const p=byProduct.get(key);if(!p)continue;
+      p.responses+=count(v.responses);p.bytes+=count(v.bytes);p.incomplete+=count(v.incomplete);
+    }
+  }
+  for(const r of chosen){
+    selectedBytes+=count(r.bytes);selectedPending+=count(r.pending);
+    for(const dep of array(r.dependencies))if(dep==='missing-reference')missingDeps++;else if(!selection.has(dep))deps.add(dep);
+  }
+  const current=items.find(r=>r.id===currentRun);
+  const possibleDeps=items.filter(r=>deps.has(r.id)).reduce((n,r)=>n+count(r.bytes),0);
+  return {totals,products,selected:{batches:chosen.length,estimated_bytes:selectedBytes,
+    dependency_runs:deps.size,dependency_run_bytes_upper_estimate:possibleDeps,pending:selectedPending,
+    missing_dependency_markers:missingDeps,missing_selections:selection.size-chosen.length},current_indexed:!!current,
+    account_completeness:'unverified'};
+}
+function preferences(input){
+  const x=input&&typeof input==='object'?input:{};
+  return {delayMs:[1000,2000,5000].includes(x.delayMs)?x.delayMs:1000,
+    markdown:x.markdown!==false,jsonl:x.jsonl!==false,directAssets:x.directAssets!==false};
+}
+function diagnosticReport(model,job,version){
+  // Construct from numeric aggregate fields, never spread caller objects.
+  const t=model?.totals||{},s=model?.selected||{};
+  return {format:'claude-export-suite-diagnostics',version:1,producer_version:/^\d+\.\d+\.\d+$/.test(version)?version:'unknown',
+    account_completeness:'unverified',contains_raw_content:false,
+    totals:Object.fromEntries(['batches','responses','bytes','backed','unverified','pending','issues','incomplete'].map(k=>[k,count(t[k])])),
+    selection:Object.fromEntries(['batches','estimated_bytes','dependency_runs','dependency_run_bytes_upper_estimate','pending','missing_dependency_markers','missing_selections'].map(k=>[k,count(s[k])])),
+    products:array(model?.products).map(p=>({key:product(p.key),batches:count(p.batches),responses:count(p.responses),bytes:count(p.bytes),incomplete:count(p.incomplete)})),
+    job:jobSummary(job),
+    note:'Aggregate local observations only. No raw content, URLs, titles, IDs, or error messages. A complete response is not a complete account.'};
+}
+module.exports={PRODUCTS,jobSummary,summarize,preferences,diagnosticReport};
+
+return module.exports; })();
+  const VERSION = '0.8.0';
   const FORMAT = 'claude-export-suite-capture';
   const DB_NAME = 'claude-export-suite-v1';
   const MAX_CAPTURE_BYTES = 32 * 1024 * 1024;
@@ -1082,6 +1190,7 @@ return module.exports; })();
   }
 
   function base64(bytes) {
+    if(typeof bytes.toBase64==='function')return bytes.toBase64();
     let text = '';
     for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
     return btoa(text);
@@ -1105,7 +1214,7 @@ return module.exports; })();
 
   function crc32(bytes) {
     let c = 0xffffffff;
-    for (const b of bytes) c = CRC_TABLE[(c ^ b) & 255] ^ (c >>> 8);
+    for(let i=0;i<bytes.length;i++)c=CRC_TABLE[(c^bytes[i])&255]^(c>>>8);
     return (c ^ 0xffffffff) >>> 0;
   }
 
@@ -1114,9 +1223,9 @@ return module.exports; })();
     const seen = new Set(), parts = [], directory = [];
     let offset = 0, centralSize = 0;
     for (const entry of entries) {
-      if (typeof entry.name !== 'string' || !entry.name || entry.name.startsWith('/') || entry.name.includes('\\') || entry.name.split('/').some(x => x === '..' || x === '.') || /^[A-Za-z]:/.test(entry.name) || /[\u0000-\u001f]/.test(entry.name)) throw new Error('不安全的归档路径');
-      if (seen.has(entry.name)) throw new Error('重复的归档路径');
-      seen.add(entry.name);
+      if (typeof entry.name !== 'string' || !entry.name || entry.name.startsWith('/') || entry.name.includes('\\') || entry.name.split('/').some(x => !x || x === '..' || x === '.') || /^[A-Za-z]:/.test(entry.name) || /[\u0000-\u001f]/.test(entry.name)) throw new Error('不安全的归档路径');
+      if (seen.has(entry.name.toLowerCase())) throw new Error('重复的归档路径');
+      seen.add(entry.name.toLowerCase());
       const name = encoder.encode(entry.name), bytes = entry.data instanceof Uint8Array ? entry.data : encoder.encode(entry.data);
       if (name.length > 65535 || bytes.length > 0xffffffff || offset + 30 + name.length + bytes.length > 0xffffffff) throw new Error('ZIP32 大小上限；请分批导出');
       const crc = crc32(bytes), local = new Uint8Array(30 + name.length), view = new DataView(local.buffer);
@@ -1162,7 +1271,7 @@ return module.exports; })();
 
   // Pure helpers are exported only in Node's offline test environment. No page global API.
   if (typeof module !== 'undefined' && module.exports && typeof window === 'undefined') {
-    module.exports = { allowedUrl, safeUrl, base64, concatBytes, crc32, makeZip, requestInfo, requestVersion, versionDate, VERSION, Core, Views, Catalog, limits: { MAX_CAPTURE_BYTES, MAX_SESSION_BYTES, MAX_DOM_BYTES, MAX_EXPORT_BYTES } };
+    module.exports = { allowedUrl, safeUrl, base64, concatBytes, crc32, makeZip, requestInfo, requestVersion, versionDate, VERSION, Core, Views, Catalog, Dashboard, limits: { MAX_CAPTURE_BYTES, MAX_SESSION_BYTES, MAX_DOM_BYTES, MAX_EXPORT_BYTES } };
     return;
   }
   if (window.top !== window.self) return;
@@ -1197,7 +1306,7 @@ return module.exports; })();
   }
   let databasePromise, panel, titleBox, statusBox, countBox, captureSwitch, exportButton, runSelect;
   let orgSelect, productSelect, readButton, currentButton, pauseButton, resumeButton, jobStatus, maxPagesInput, assetsInput, archivedInput;
-  const UI_EN = Object.freeze({"把你的 Claude 历史带走。": "Take your Claude history with you.", "Chat、Code、Duet、项目、作品与计划。私有归档，不上传。": "Chat, Code, Duet, projects, artifacts and schedules. Local archives, no uploads.", "全部产品（已发现）": "All discovered products", "未分类": "Unclassified", "未绑定组织（仅观察到的来源）": "No workspace bound (observed sources only)", "产品范围": "Products", "组织": "Workspace", "工作区": "Workspace", "高级设置": "Advanced", "每轮读取额度": "Requests per round", "读取额度预设": "Request budget presets", "本轮读取页数上限": "Request budget", "50 次": "50", "200 次": "200", "1,000 次": "1,000", "自定义": "Custom", "读取尝试（含重试，不含附件）；每次续作追加本轮额度，单任务累计最多 5,000 次。": "Attempts include retries, not assets. Resume adds this allowance, up to 5,000 per job.", "包含归档会话": "Include archived chats", "包含已观察到的归档筛选": "Include observed archive filters", "保存可读取的附件": "Save available attachments", "取回受支持的同源资产（其余引用列出缺口）": "Retrieve supported same-origin assets; report other references", "仅读取已发现的入口和受支持的同源资产。续作保留原任务的产品和附件设置。": "Reads reviewed/discovered routes and supported same-origin assets. Resume retains the original job options.", "记录当前页面": "Record visible page", "容量保护：单响应 32 MiB · 每批 64 MiB · 页面观察 8 MiB。达到上限先导出，再按断点续作。": "Limits: 32 MiB per response, 64 MiB per batch, 8 MiB DOM. Export before resuming.", "历史批次与续作": "History & resume", "导出批次": "Export batch", "批次": "Batch", "继续任务": "Resume job", "恢复所选批次断点": "Resume selected batch", "刷新列表": "Refresh list", "刷新批次列表": "Refresh batches", "历史批次不证明当前账号身份；续作前核对工作区。": "Historical batches do not prove the current account. Check workspace before resuming.", "合并多个本地批次": "Combine local batches", "取消合并选择": "Clear selection", "从最近 100 个批次中明确选择最多 40 个。可能含不同工作区；仅合并文件，不合并身份。": "Select up to 40 of the latest 100 batches. Different workspaces may be present; identities remain separate.", "Independent utility · 私有保存 · 仅限授权可读内容": "Independent utility · Local storage · Authorized content only", "导出格式": "Export format", "格式": "Format", "ZIP · 完整采集包（推荐）": "ZIP · Raw + reading views (recommended)", "Markdown · 阅读版": "Markdown · Reading view", "JSONL · AI 记录": "JSONL · AI records", "JSON · 原始采集": "JSON · Raw capture", "收集历史": "Collect history", "读取已观察入口": "Read discovered sources", "下载归档": "Download archive", "导出所选批次": "Download selected batches", "仅当前会话": "Current conversation", "读取当前会话": "Read current conversation", "暂停读取": "Pause reading", "暂停页面采集": "Pause observation", "开始页面采集": "Enable observation", "准备就绪 · 历史覆盖未核验": "Ready · Historical coverage unverified", "尚未观察到响应。可直接收集当前产品的已核对目录；或开启采集后刷新。": "No responses observed yet. Collect the reviewed catalogue for this product, or enable observation and refresh.", "尚未观察到响应。开启采集并刷新，或尝试读取当前会话。": "No responses observed yet. Enable observation and refresh, or try the current conversation.", "已保存页面请求不等于全部历史；导出时检查覆盖报告。": "Saved requests do not establish full history. Check coverage when exporting.", "正在保存本页加载的数据；历史覆盖尚未核验。": "Saving observed responses on this page; historical coverage unverified.", "页面采集尚未开启。可手动读取当前会话，或开启后浏览各产品。": "Observation is off. Read the current conversation or enable observation and visit product pages.", "本标签页采集已开启；刷新以观察初始请求。": "Observation enabled for this tab. Refresh to capture initial requests.", "已暂停页面的新请求采集；主动读取队列需单独暂停。": "New page observations paused. Pause an active read queue separately.", "Duet 当前线程不能由页面地址唯一识别；请使用收集历史。": "Duet thread is not uniquely identified by the page URL. Use Collect history.", "没有已发现的入口；开启页面采集后刷新或打开对应产品。": "No discovered source. Enable observation and refresh, or visit the target product.", "没有已观察到的可读取入口；请核对会话与工作区。": "No observed readable source. Check the conversation and workspace.", "正在按队列读取；每页保存后再推进断点。": "Reading queued sources; each page is saved before advancing.", "读取已停在断点；已保存部分可以导出。": "Reading paused at a checkpoint; saved data can be exported.", "本轮读取已结束；请查看缺口，账号历史完整性仍未核验。": "This round ended. Check gaps; account history remains unverified.", "正在检查所选批次大小…": "Checking selected batch sizes…", "已记录页面观察；DOM 不是原始会话全量。": "Visible page recorded. DOM is not a full conversation export.", "未选择合并批次": "No combined batches selected", "下载：当前批次": "Download: current batch", "准备就绪": "Ready", "正在收集": "Collecting", "已暂停 · 可续作": "Paused · resumable", "达到本轮读取额度": "Round budget reached", "服务限流 · 等待后续作": "Rate limited · wait to resume", "访问失效 · 停止读取": "Access denied · stopped", "读取受阻": "Blocked", "本地保存异常": "Local storage error", "已发现的读取队列结束": "Discovered queue exhausted", "读取结束 · 有缺口": "Finished · gaps remain", "Claude Export · 已暂停": "Claude Export · Paused", "Claude Export · 页面观察中": "Claude Export · Observing", "Claude Export · 观察暂停": "Claude Export · Observation paused", "Claude Export · 读取中": "Claude Export · Reading", "切换语言": "Language", "English / 中文": "English / 中文", "自选多个产品": "Choose multiple products", "识别工作区": "Identify workspace", "本地档案与智能选择": "Local library & smart selection", "筛选档案产品": "Filter archive products", "筛选备份状态": "Filter backup status", "全部产品": "All products", "全部备份状态": "All backup states", "有待备份字节": "Bytes not yet verified", "有未完整响应": "Incomplete responses", "响应字节曾校验": "Response bytes previously verified", "无响应": "No responses", "批次 / 会话 ID / 日期": "Batch / session ID / date", "搜索本地档案": "Search local library", "允许建议未绑定历史（请核对身份）": "Suggest unbound history (review identity)", "允许建议未绑定历史": "Suggest unbound history", "建议响应增量": "Suggest response changes", "建议全部符合项": "Suggest matching batches", "显示更多": "Show more", "旧归档校验与缓存": "Backup verification & cache", "选择旧归档 ZIP": "Choose prior backup ZIP", "清除备份索引": "Clear backup index", "尚未观察工作区，可单独识别；不需要先收集历史。": "No workspace observed. Identify it separately before collection.", "选择已下载的本工具原生 ZIP，核验实际成员和响应哈希；只保存索引，不把历史正文复制回缓存。": "Verify a downloaded native ZIP and its response hashes. Only index metadata is saved, not imported conversation bodies.", "原始缓存暂不自动删除：旧版本标签、断点和资产依赖可能仍引用它。清除索引不会删除任何正文。": "Raw cache is not automatically deleted: older tabs, checkpoints and assets may still depend on it. Clearing the index preserves all content.", "按产品、会话 ID、日期与响应备份状态筛选。选择的是完整批次，不是单个会话；混合批次保留全部来源。自动建议不会猜测不同账号归属。": "Filter by product, session ID, date and response backup status. Selections export whole batches, not individual sessions. Mixed batches retain every source. Suggestions never infer common account identity."});
+  const UI_EN = Object.freeze({"把你的 Claude 历史带走。": "Take your Claude history with you.", "Chat、Code、Duet、项目、作品与计划。私有归档，不上传。": "Chat, Code, Duet, projects, artifacts and schedules. Local archives, no uploads.", "全部产品（已发现）": "All discovered products", "未分类": "Unclassified", "未绑定组织（仅观察到的来源）": "No workspace bound (observed sources only)", "产品范围": "Products", "组织": "Workspace", "工作区": "Workspace", "高级设置": "Advanced", "每轮读取额度": "Requests per round", "读取额度预设": "Request budget presets", "本轮读取页数上限": "Request budget", "50 次": "50", "200 次": "200", "1,000 次": "1,000", "自定义": "Custom", "读取尝试（含重试，不含附件）；每次续作追加本轮额度，单任务累计最多 5,000 次。": "Attempts include retries, not assets. Resume adds this allowance, up to 5,000 per job.", "包含归档会话": "Include archived chats", "包含已观察到的归档筛选": "Include observed archive filters", "保存可读取的附件": "Save available attachments", "取回受支持的同源资产（其余引用列出缺口）": "Retrieve supported same-origin assets; report other references", "仅读取已发现的入口和受支持的同源资产。续作保留原任务的产品和附件设置。": "Reads reviewed/discovered routes and supported same-origin assets. Resume retains the original job options.", "记录当前页面": "Record visible page", "容量保护：单响应 32 MiB · 每批 64 MiB · 页面观察 8 MiB。达到上限先导出，再按断点续作。": "Limits: 32 MiB per response, 64 MiB per batch, 8 MiB DOM. Export before resuming.", "历史批次与续作": "History & resume", "导出批次": "Export batch", "批次": "Batch", "继续任务": "Resume job", "恢复所选批次断点": "Resume selected batch", "刷新列表": "Refresh list", "刷新批次列表": "Refresh batches", "历史批次不证明当前账号身份；续作前核对工作区。": "Historical batches do not prove the current account. Check workspace before resuming.", "合并多个本地批次": "Combine local batches", "取消合并选择": "Clear selection", "从最近 100 个批次中明确选择最多 40 个。可能含不同工作区；仅合并文件，不合并身份。": "Select up to 40 of the latest 100 batches. Different workspaces may be present; identities remain separate.", "Independent utility · 私有保存 · 仅限授权可读内容": "Independent utility · Local storage · Authorized content only", "导出格式": "Export format", "格式": "Format", "ZIP · 完整采集包（推荐）": "ZIP · Raw + reading views (recommended)", "Markdown · 阅读版": "Markdown · Reading view", "JSONL · AI 记录": "JSONL · AI records", "JSON · 原始采集": "JSON · Raw capture", "收集历史": "Collect history", "读取已观察入口": "Read discovered sources", "下载归档": "Download archive", "导出所选批次": "Download selected batches", "仅当前会话": "Current conversation", "读取当前会话": "Read current conversation", "暂停读取": "Pause reading", "暂停页面采集": "Pause observation", "开始页面采集": "Enable observation", "准备就绪 · 历史覆盖未核验": "Ready · Historical coverage unverified", "尚未观察到响应。可直接收集当前产品的已核对目录；或开启采集后刷新。": "No responses observed yet. Collect the reviewed catalogue for this product, or enable observation and refresh.", "尚未观察到响应。开启采集并刷新，或尝试读取当前会话。": "No responses observed yet. Enable observation and refresh, or try the current conversation.", "已保存页面请求不等于全部历史；导出时检查覆盖报告。": "Saved requests do not establish full history. Check coverage when exporting.", "正在保存本页加载的数据；历史覆盖尚未核验。": "Saving observed responses on this page; historical coverage unverified.", "页面采集尚未开启。可手动读取当前会话，或开启后浏览各产品。": "Observation is off. Read the current conversation or enable observation and visit product pages.", "本标签页采集已开启；刷新以观察初始请求。": "Observation enabled for this tab. Refresh to capture initial requests.", "已暂停页面的新请求采集；主动读取队列需单独暂停。": "New page observations paused. Pause an active read queue separately.", "Duet 当前线程不能由页面地址唯一识别；请使用收集历史。": "Duet thread is not uniquely identified by the page URL. Use Collect history.", "没有已发现的入口；开启页面采集后刷新或打开对应产品。": "No discovered source. Enable observation and refresh, or visit the target product.", "没有已观察到的可读取入口；请核对会话与工作区。": "No observed readable source. Check the conversation and workspace.", "正在按队列读取；每页保存后再推进断点。": "Reading queued sources; each page is saved before advancing.", "读取已停在断点；已保存部分可以导出。": "Reading paused at a checkpoint; saved data can be exported.", "本轮读取已结束；请查看缺口，账号历史完整性仍未核验。": "This round ended. Check gaps; account history remains unverified.", "正在检查所选批次大小…": "Checking selected batch sizes…", "已记录页面观察；DOM 不是原始会话全量。": "Visible page recorded. DOM is not a full conversation export.", "未选择合并批次": "No combined batches selected", "下载：当前批次": "Download: current batch", "准备就绪": "Ready", "正在收集": "Collecting", "已暂停 · 可续作": "Paused · resumable", "达到本轮读取额度": "Round budget reached", "服务限流 · 等待后续作": "Rate limited · wait to resume", "访问失效 · 停止读取": "Access denied · stopped", "读取受阻": "Blocked", "本地保存异常": "Local storage error", "已发现的读取队列结束": "Discovered queue exhausted", "读取结束 · 有缺口": "Finished · gaps remain", "Claude Export · 已暂停": "Claude Export · Paused", "Claude Export · 页面观察中": "Claude Export · Observing", "Claude Export · 观察暂停": "Claude Export · Observation paused", "Claude Export · 读取中": "Claude Export · Reading", "切换语言": "Language", "English / 中文": "English / 中文", "自选多个产品": "Choose multiple products", "识别工作区": "Identify workspace", "本地档案与智能选择": "Local library & smart selection", "筛选档案产品": "Filter archive products", "筛选备份状态": "Filter backup status", "全部产品": "All products", "全部备份状态": "All backup states", "有待备份字节": "Bytes not yet verified", "有未完整响应": "Incomplete responses", "响应字节曾校验": "Response bytes previously verified", "无响应": "No responses", "批次 / 会话 ID / 日期": "Batch / session ID / date", "搜索本地档案": "Search local library", "允许建议未绑定历史（请核对身份）": "Suggest unbound history (review identity)", "允许建议未绑定历史": "Suggest unbound history", "建议响应增量": "Suggest response changes", "建议全部符合项": "Suggest matching batches", "显示更多": "Show more", "旧归档校验与缓存": "Backup verification & cache", "选择旧归档 ZIP": "Choose prior backup ZIP", "清除备份索引": "Clear backup index", "尚未观察工作区，可单独识别；不需要先收集历史。": "No workspace observed. Identify it separately before collection.", "选择已下载的本工具原生 ZIP，核验实际成员和响应哈希；只保存索引，不把历史正文复制回缓存。": "Verify a downloaded native ZIP and its response hashes. Only index metadata is saved, not imported conversation bodies.", "原始缓存暂不自动删除：旧版本标签、断点和资产依赖可能仍引用它。清除索引不会删除任何正文。": "Raw cache is not automatically deleted: older tabs, checkpoints and assets may still depend on it. Clearing the index preserves all content.", "按产品、会话 ID、日期与响应备份状态筛选。选择的是完整批次，不是单个会话；混合批次保留全部来源。自动建议不会猜测不同账号归属。": "Filter by product, session ID, date and response backup status. Selections export whole batches, not individual sessions. Mixed batches retain every source. Suggestions never infer common account identity.", "切换 Dashboard": "Toggle Dashboard", "返回简洁模式": "Compact mode", "总览": "Overview", "档案库": "Library", "诊断": "Diagnostics", "归档总览": "Archive overview", "本地批次": "Local batches", "响应记录": "Responses", "缓存估算": "Estimated cache", "待核验字节记录": "Unverified byte records", "产品分布 · 已观察": "Observed products", "刷新本地索引": "Refresh library", "请求节奏": "Request pacing", "标准 · 1 s": "Standard · 1 s", "稳健 · 2 s": "Gentle · 2 s", "低频 · 5 s": "Low frequency · 5 s", "新任务节奏": "New job pacing", "ZIP 内容": "ZIP contents", "完整包": "Full archive", "轻量原始包": "Raw-only archive", "Markdown 阅读版": "Markdown reading view", "JSONL AI 记录": "JSONL AI records", "独立附件文件": "Standalone asset files", "合并旧 ZIP 归档集合": "Combine prior ZIPs", "选择多个旧 ZIP": "Select prior ZIP files", "核验并打包原件": "Verify & package originals", "读取与覆盖诊断": "Read & coverage diagnostics", "HTTP 状态": "HTTP status", "缺口与问题类型": "Issue categories", "附件处置": "Asset dispositions", "下载无正文诊断 JSON": "Download aggregate diagnostics JSON", "本地索引尚未读取": "Local index not loaded", "响应按接口产品计数；批次标签可能重叠。零条不代表云端没有历史。": "Responses are grouped by endpoint product. Batch labels may overlap; zero does not mean no cloud history.", "不缩短服务端退避。已存在的续作任务保持原节奏。": "Server backoff is never shortened. Existing checkpoints retain their pacing.", "原始响应、覆盖报告和哈希清单始终保留。未选的阅读版不会生成。仅影响 ZIP，不改变云端采集。": "Raw responses, coverage and hashes are always preserved. Unselected views are not generated. ZIP only; collection is unchanged.", "选择 2–8 个本工具原生 ZIP，总计最多 128 MiB。独立核验并原样保存每份文件；不导入浏览器缓存、不联网、不合并身份。": "Choose 2–8 native ZIPs, up to 128 MiB total. Verify each and preserve its exact bytes, without importing, network access or merging identities.", "集合可交给 archive.py 一次性整理为可读及机器可读归档。": "Use archive.py to consolidate the archive set into readable and machine-readable views.", "正在运行时显示本轮任务，否则显示所选批次最近任务。以下是记录数量，不是完整会话数量。": "Shows the active job, or the latest job of the selected batch. Counts are records, not complete conversations.", "诊断包不含聊天正文、URL、账号 ID、文件名和原始错误文本；可在分享前自行复核。": "No message bodies, URLs, account IDs, filenames or raw error text. Review before sharing."});
   const LANGUAGE_KEY='claude-export-suite.language.v1';
   function getLanguage(){
     try{const saved=window.localStorage?.getItem(LANGUAGE_KEY)||window.sessionStorage?.getItem(LANGUAGE_KEY);
@@ -1237,6 +1346,86 @@ return module.exports; })();
   let budgetButtons = [], selectedRunHint, historicalDetails, advancedDetails, formatSelect, batchList, batchCount, discoveryHint;
   const combinedRuns=new Set();
   const RECEIPT_KEY='claude-export-suite.verified-backups.v1';
+  const PREF_KEY='claude-export-suite.preferences.v1';
+  let prefs=Dashboard.preferences(null),dashboardMode=false,dashboardPage='overview',dash=null,dashCatalogueTime=null,packPhase='',portfolioBusy=false;
+  let dashCacheRows=null,dashCacheKey='',dashModel=null,catalogGeneration=0;
+  function readPreferences(){try{return Dashboard.preferences(JSON.parse(window.localStorage?.getItem(PREF_KEY)||'null'));}catch(_){return Dashboard.preferences(null);}}
+  function savePreferences(next){
+    prefs=Dashboard.preferences(next);
+    try{window.localStorage?.setItem(PREF_KEY,JSON.stringify(prefs));}catch(_){/* current tab settings remain usable */}
+    renderStatus();
+  }
+  function selectedRuns(){return combinedRuns.size?[...combinedRuns]:[runSelect?.value||state.runId];}
+  function dashboardJob(){
+    if(state.jobRunning||state.preparing)return state.job;
+    const id=runSelect?.value||state.runId;
+    return id===state.runId?state.job:catalogRunRows.find(r=>r.id===id)?.job||null;
+  }
+  function dashboardModel(){
+    const ids=selectedRuns(),key=JSON.stringify(ids);
+    if(dashCacheRows!==catalogRows||dashCacheKey!==key){dashCacheRows=catalogRows;dashCacheKey=key;dashModel=Dashboard.summarize(catalogRows,ids,state.runId);}
+    return dashModel;
+  }
+  function mib(n){return (n/1048576).toFixed(1)+' MiB';}
+  function downloadDiagnostics(){
+    const report=Dashboard.diagnosticReport(dashboardModel(),dashboardJob(),VERSION);
+    clickDownload(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}),'claude-export-diagnostics-'+VERSION+'.json');
+  }
+  async function packArchiveSet(){
+    if(!dash||portfolioBusy||receiptBusy||state.jobRunning||state.preparing||state.exporting)return;
+    const files=Array.from(dash.portfolioFile.files||[]);
+    portfolioBusy=true;state.lastNotice='正在核验旧 ZIP 集合…';renderStatus();
+    try{
+      const built=await Catalog.archiveSetEntries(files,hashBytes,Core,(done,total)=>{state.lastNotice='核验归档 '+done+'/'+total;renderStatus();});
+      clickDownload(makeZip(built.entries),'claude-archive-set-'+now().replace(/[:.]/g,'-')+'.zip');
+      state.lastNotice='已发起归档集合下载：'+built.manifest.source_count+' 份原包；文件落盘需自行确认。';
+    }catch(e){state.lastNotice='归档集合失败：'+String(e.message||e);}
+    finally{portfolioBusy=false;renderStatus();}
+  }
+  function setDashboard(mode,page=dashboardPage){
+    dashboardMode=!!mode;dashboardPage=['overview','library','settings','diagnostics'].includes(page)?page:'overview';
+    if(!dash)return;
+    dash.details.setAttribute('data-mode',dashboardMode?'dashboard':'compact');
+    dash.nav.hidden=!dashboardMode;
+    dash.overviewWrap.hidden=dashboardMode&&dashboardPage!=='overview';
+    dash.overview.hidden=!dashboardMode;
+    dash.history.hidden=dashboardMode&&dashboardPage!=='library';
+    dash.settings.hidden=dashboardMode&&dashboardPage!=='settings';
+    dash.diagnostics.hidden=!dashboardMode||dashboardPage!=='diagnostics';
+    dash.statusMirror.hidden=!dashboardMode||dashboardPage==='overview';
+    dash.toggle.setAttribute('aria-pressed',String(dashboardMode));localText(dash.toggle,dashboardMode?'返回简洁模式':'Dashboard');
+    for(const [key,b] of dash.tabs)b.setAttribute('aria-pressed',String(key===dashboardPage));
+    if(dashboardMode&&dashboardPage==='library'){historicalDetails.open=true;dash.combine.open=true;}
+    if(dashboardMode&&dashboardPage==='settings')advancedDetails.open=true;
+    if(dashboardMode&&!state.jobRunning&&!state.exporting&&!state.preparing&&!receiptBusy&&!portfolioBusy)refreshRunOptions().catch(()=>{});
+    dash.place?.();renderStatus();
+  }
+  function renderDashboard(busy){
+    if(!dash)return;
+    dash.delay.disabled=busy;dash.delay.value=String(prefs.delayMs);
+    for(const [key,n] of dash.zipChecks){n.disabled=busy;n.checked=prefs[key];}
+    dash.portfolioFile.disabled=busy;dash.packSet.disabled=busy;
+    dash.refresh.disabled=busy;
+    dash.diagDownload.disabled=state.exporting||portfolioBusy;
+    if(!dashboardMode){if(readButton)readButton.hidden=false;if(currentButton)currentButton.hidden=false;return;}
+    const model=dashboardModel(),j=Dashboard.jobSummary(dashboardJob());
+    const t=model.totals;
+    for(const [key,val] of Object.entries({batches:t.batches,responses:t.responses,bytes:mib(t.bytes),unverified:t.unverified}))putText(dash.values.get(key),String(val));
+    putText(dash.updated,dashCatalogueTime?'本地索引快照 · '+new Date(dashCatalogueTime).toLocaleTimeString():'本地索引尚未读取');
+    putText(dash.selection,'已选 '+model.selected.batches+' 批次 · '+mib(model.selected.estimated_bytes)+' · '+model.selected.dependency_runs+' 个历史依赖批次'+(model.selected.missing_dependency_markers||model.selected.missing_selections?' · 有缺失引用':''));
+    for(const p of model.products){
+      const cell=dash.productValues.get(p.key);
+      if(cell)putText(cell,p.responses+' / '+mib(p.bytes)+' · '+p.batches+' 批次'+(p.incomplete?' · '+p.incomplete+' 未完整':''));
+    }
+    putText(dash.jobSummary,(STATUS_LABELS[j.status]||j.status)+' · '+j.attempts+' 次读取 · '+j.accepted+' 项接纳 · '+j.queued+' 待处理');
+    const http=j.http.map(x=>x.key+': '+x.count).join(' · '),issues=j.issues.slice(0,12).map(x=>x.key+' × '+x.count).join('\n');
+    putText(dash.http,http||'—');putText(dash.issues,issues||'—');
+    putText(dash.assets,j.assets.map(x=>x.key+' × '+x.count).join('\n')||'—');
+    putText(dash.statusMirror,packPhase||state.lastNotice);
+    if(dash.details.getAttribute('data-mode')==='dashboard'&&dashboardPage!=='overview'){readButton.hidden=true;currentButton.hidden=true;}
+    else{readButton.hidden=false;currentButton.hidden=false;}
+  }
+
   const workspaceEvidence=new Map();
   let timingInfo;let catalogRows=[],catalogRunRows=[],batchProduct,batchState,batchSearch,batchMore,unboundInput,receiptInfo,receiptFile,clearReceiptsButton,suggestButton,selectFilteredButton,cacheInfo,customProducts,workspaceInfo,identifyButton,productChecks=new Map(),catalogLimit=100,receiptBusy=false,clearArmed=false;
   let memoryReceipts=[],receiptSerialized=null;
@@ -1270,7 +1459,7 @@ return module.exports; })();
     }catch(_){/* Workspace hints never change capture validity. */}
   }
   async function identifyWorkspace(){
-    if(state.jobRunning||state.preparing||state.exporting||authPage())return;
+    if(state.jobRunning||state.preparing||state.exporting||portfolioBusy||receiptBusy||authPage())return;
     state.preparing=true;state.lastNotice='正在识别工作区（仅目录读取）…';renderStatus();
     try{
       const result=await controlledRead(Core.ORIGIN+'/api/organizations');
@@ -1308,7 +1497,7 @@ return module.exports; })();
     return Catalog.filterRows(catalogRows,{product:batchProduct?.value||'all',query:batchSearch?.value||'',status:batchState?.value||'all'});
   }
   async function verifyBackupFile(file){
-    if(!file||receiptBusy||state.jobRunning||state.exporting||state.preparing)return;
+    if(!file||receiptBusy||portfolioBusy||state.jobRunning||state.exporting||state.preparing)return;
     if(file.size>Catalog.MAX_BACKUP_BYTES){state.lastNotice='旧 ZIP 超过浏览器校验上限；请使用离线 archive.py --verify。';renderStatus();return;}
     receiptBusy=true;state.lastNotice='正在校验所选旧 ZIP（不导入正文）…';renderStatus();
     try{
@@ -1320,10 +1509,10 @@ return module.exports; })();
     finally{receiptBusy=false;if(receiptFile)receiptFile.value='';renderStatus();}
   }
   async function applySuggestion(changedOnly){
-    if(state.jobRunning||state.exporting||state.preparing||receiptBusy)return;
+    if(state.jobRunning||state.exporting||state.preparing||receiptBusy||portfolioBusy)return;
     const scope=orgSelect.value||null,includeUnbound=!!unboundInput?.checked;
-    state.preparing=true;state.lastNotice='正在刷新本地档案索引…';renderStatus();
-    try{const fresh=await readLocalCatalogue();catalogRows=fresh.rows;catalogRunRows=fresh.runs;}
+    ++catalogGeneration;state.preparing=true;state.lastNotice='正在刷新本地档案索引…';renderStatus();
+    try{const fresh=await readLocalCatalogue();catalogRows=fresh.rows;catalogRunRows=fresh.runs;dashCatalogueTime=now();}
     catch(error){state.lastNotice='建议未生成：'+String(error.message||error);state.preparing=false;renderStatus();return;}
     state.preparing=false;
     const result=Catalog.suggest(filteredCatalogue(),{currentRun:state.runId,scope,includeUnbound,changedOnly});
@@ -1333,7 +1522,7 @@ return module.exports; })();
     refreshBatchList(catalogRows);renderStatus();
   }
   function clearBackupIndex(){
-    if(state.jobRunning||state.exporting||receiptBusy)return;
+    if(state.jobRunning||state.exporting||receiptBusy||portfolioBusy)return;
     if(!clearArmed){clearArmed=true;state.lastNotice='再次点击清除备份索引才会执行；不会删除原始响应、任务、附件或已下载文件。';renderStatus();return;}
     try{saveReceipts([]);clearArmed=false;state.lastNotice='已清除辅助备份索引；原始数据保留。';refreshRunOptions().catch(()=>{});}
     catch(e){state.lastNotice='索引清除失败：'+String(e.message||e);}
@@ -1630,7 +1819,7 @@ return module.exports; })();
   }
 
   async function startReading(currentOnly) {
-    if(state.jobRunning||state.preparing||state.exporting||authPage())return;
+    if(state.jobRunning||state.preparing||state.exporting||portfolioBusy||receiptBusy||authPage())return;
     let budget;
     try{budget=requestedBudget();}catch(error){state.lastNotice=String(error.message||error);renderStatus();return;}
     state.preparing=true;state.lastNotice='正在准备读取范围…';renderStatus();
@@ -1654,7 +1843,7 @@ return module.exports; })();
         }
         throw new Error(currentOnly?'没有已观察到的可读取入口；请核对会话与工作区。':'没有已发现的入口；开启页面采集后刷新或打开对应产品。');
       }
-      const job=Core.createJob(seeds,{ id:uid(),scope:state.selectedOrg,maxPages:budget,downloadAssets:assetsInput.checked,followDetails:true,products });
+      const job=Core.createJob(seeds,{ id:uid(),scope:state.selectedOrg,maxPages:budget,delayMs:prefs.delayMs,downloadAssets:assetsInput.checked,followDetails:true,products });
       if(missing.length){job.issues.push({code:'selected_product_source_missing',message:'所选产品尚无已识别入口：'+missing.join(', '),severity:'partial'});job.coverage='partial';}
       job.local_run_id=state.runId;state.preparing=false;await executeJob(job);
     }catch(error){state.lastNotice=String(error.message||error);renderStatus();}
@@ -1662,7 +1851,7 @@ return module.exports; })();
   }
 
   async function resumeReading() {
-    if(state.jobRunning||state.preparing||state.exporting||authPage())return;
+    if(state.jobRunning||state.preparing||state.exporting||portfolioBusy||receiptBusy||authPage())return;
     let allowance;
     try{allowance=requestedBudget();}catch(error){state.lastNotice=String(error.message||error);renderStatus();return;}
     state.preparing=true;state.lastNotice='正在检查续作断点…';renderStatus();
@@ -2042,12 +2231,13 @@ return module.exports; })();
   }
 
   async function refreshRunOptions() {
+    const generation=++catalogGeneration;
     let runs,rows;
     try{const result=await readLocalCatalogue();runs=result.runs;rows=result.rows;}
     catch(error){runs=await listRuns();rows=[];state.lastNotice=String(error.message||error)+'；手动单批次仍可用。';}
-    if(!runSelect)return;
+    if(!runSelect||generation!==catalogGeneration)return;
     const selected=runSelect.value||state.runId;
-    catalogRunRows=runs;catalogRows=rows;
+    catalogRunRows=runs;catalogRows=rows;dashCatalogueTime=now();
     runSelect.replaceChildren();
     for(const run of runs.sort((a,b)=>String(b.started_at||'').localeCompare(String(a.started_at||'')))){
       const option=document.createElement('option');option.value=run.id;
@@ -2093,12 +2283,12 @@ return module.exports; })();
   }
 
   async function exportArchive() {
-    if(state.exporting||state.preparing||receiptBusy||authPage())return;
+    if(state.exporting||state.preparing||receiptBusy||portfolioBusy||authPage())return;
     const packStarted=Date.now();
     const format = formatSelect?.value || 'zip';
-    const runIds=combinedRuns.size?[...combinedRuns]:[runSelect&&runSelect.value||state.runId];
+    const runIds=selectedRuns(),exportPrefs={...prefs};
     const runId=runIds[0],multi=runIds.length>1, selected=new Set(runIds);
-    state.exporting = true; state.lastNotice = '正在检查所选批次大小…'; renderStatus();
+    state.exporting=true;packPhase='正在读取本地归档快照…';state.lastNotice=packPhase;renderStatus();
     try {
       if (selected.has(state.runId) && state.recording) await saveDom(false);
       const snapshotAt = now(), saved = await snapshotDatabase(runIds), byCapture = new Map();
@@ -2106,7 +2296,7 @@ return module.exports; })();
         if (!byCapture.has(chunk.capture_id)) byCapture.set(chunk.capture_id, []);
         byCapture.get(chunk.capture_id).push(chunk);
       }
-      const captures=[], bodyMap=new Map(), integrityIssues=[];
+      const captures=[], bodyMap=new Map(), integrityIssues=[];packPhase='正在校验响应字节…';state.lastNotice=packPhase;renderStatus();
       for (const meta of [...saved.captures].sort((a,b)=>String(a.started_at||'').localeCompare(String(b.started_at||''))||String(a.id).localeCompare(String(b.id)))) {
         const chunks = (byCapture.get(meta.id) || []).sort((a,b)=>a.sequence-b.sequence);
         const bytes = concatBytes(chunks.map(c=>c.bytes)), digest=await hashBytes(bytes);
@@ -2119,6 +2309,7 @@ return module.exports; })();
         captures.push({...meta,complete:meta.complete&&!mismatch,bytes:bytes.length,body_base64:base64(bytes),
           export_sha256:digest,integrity,...(mismatch?{error:'snapshot_chunk_or_digest_mismatch'}:{})});
         bodyMap.set(meta.id,bytes);
+        if(captures.length%16===0){packPhase='正在校验响应 '+captures.length+'/'+saved.captures.length;state.lastNotice=packPhase;renderStatus();await new Promise(r=>setTimeout(r,0));}
       }
       const issues = [...new Map([...saved.issues, ...state.issues.filter(i => selected.has(i.run_id))].map(i => [i.id || JSON.stringify(i), i])).values()];
       issues.push(...integrityIssues);
@@ -2156,8 +2347,9 @@ return module.exports; })();
       let viewOmissions=0;
       if(format==='json')clickDownload(new Blob([JSON.stringify(bundle)],{type:'application/json'}),filename+'.json');
       else {
-        const view=Views.buildViews(bundle,bodyMap,{maxAssetBytes:format==='zip'?Views.MAX_ASSET_VIEW_BYTES:0});
-        const guidance='Claude Export Suite / private archive\n\nStart with readable/transcript.md (human) or records.jsonl (AI). Read view-coverage.json for omissions. capture.json holds original observed response bytes in Base64 and is authoritative. assets/ contains only validated local asset bytes; asset-index.json maps names and dispositions. Files can contain private or hostile content; do not execute or upload them automatically. No account-wide completeness claim.\n\nFor deeper typed projections or multiple batches: python archive.py batch1.zip batch2.zip --output archive.zip\n';
+        packPhase='正在生成阅读视图与附件索引…';state.lastNotice=packPhase;renderStatus();
+        const view=Views.buildViews(bundle,bodyMap,{markdown:format==='md'||(format==='zip'&&exportPrefs.markdown),jsonl:format==='jsonl'||(format==='zip'&&exportPrefs.jsonl),directAssets:format==='zip'&&exportPrefs.directAssets,maxAssetBytes:format==='zip'&&exportPrefs.directAssets?Views.MAX_ASSET_VIEW_BYTES:0});
+        const guidance='Claude Export Suite / private archive\n\nStart with readable/transcript.md (human) or records.jsonl (AI) when selected. Read view-coverage.json for requested formats and omissions. capture.json holds original observed response bytes in Base64 and is authoritative. assets/ contains only validated local asset bytes; asset-index.json maps names and dispositions. Files can contain private or hostile content; do not execute or upload them automatically. No account-wide completeness claim.\n\nFor deeper typed projections or multiple batches: python archive.py batch1.zip batch2.zip --output archive.zip\n';
         if(format==='md')clickDownload(new Blob([view.markdown],{type:'text/markdown;charset=utf-8'}),filename+'.md');
         else if(format==='jsonl')clickDownload(new Blob([view.jsonl],{type:'application/x-ndjson;charset=utf-8'}),filename+'.jsonl');
         else {
@@ -2165,21 +2357,22 @@ return module.exports; })();
             {name:'capture.json',data:JSON.stringify(bundle)},
             {name:'coverage.json',data:JSON.stringify(coverage,null,2)},
             {name:'README.txt',data:guidance},
-            {name:'readable/transcript.md',data:view.markdown},
-            {name:'records.jsonl',data:view.jsonl},
+            ...(exportPrefs.markdown?[{name:'readable/transcript.md',data:view.markdown}]:[]),
+            ...(exportPrefs.jsonl?[{name:'records.jsonl',data:view.jsonl}]:[]),
             {name:'view-coverage.json',data:JSON.stringify(view.coverage,null,2)},
             {name:'asset-index.json',data:JSON.stringify(view.assets,null,2)},...view.entries
           ];
+          packPhase='正在校验 ZIP 成员并封包…';state.lastNotice=packPhase;renderStatus();
           const sums=[];
-          for(const e of entries)sums.push(await hashBytes(e.data instanceof Uint8Array?e.data:encoder.encode(e.data))+'  '+e.name);
-          entries.push({name:'SHA256SUMS',data:sums.join('\n')+'\n'});
+          for(const e of entries){if(!(e.data instanceof Uint8Array))e.data=encoder.encode(e.data);sums.push(await hashBytes(e.data)+'  '+e.name);}
+          entries.push({name:'SHA256SUMS',data:encoder.encode(sums.join('\n')+'\n')});
           clickDownload(makeZip(entries),filename+'.zip');
         }
         viewOmissions=view.coverage.omitted_records;
       }
       state.lastNotice = '已发起 '+format.toUpperCase()+' 下载：'+captures.length+' 个请求，'+partial+' 个未完整保存。打包 '+((Date.now()-packStarted)/1000).toFixed(1)+' 秒；文件落盘需自行确认。'+(viewOmissions?'阅读视图遗漏 '+viewOmissions+' 项；查看原始响应。':'')+(format==='md'||format==='jsonl'?'阅读视图非原始备份；建议同时保存 ZIP。':'历史完整性尚未核验。');
     } catch (error) { state.lastNotice = '导出失败：' + String(error && error.message || error); }
-    finally { state.exporting = false; renderStatus(); }
+    finally { state.exporting=false;packPhase='';renderStatus(); }
   }
 
   const PRODUCT_LABELS = { legacy_chat:'Chat',cloud_sessions:'Cloud sessions / Code',duet:'Duet',projects:'Projects',artifacts:'Artifacts / Design',scheduled:'Scheduled',unknown:'未分类' };
@@ -2212,9 +2405,9 @@ return module.exports; })();
     }
     putText(captureSwitch, state.recording ? '暂停页面采集' : '开始页面采集');
     captureSwitch.setAttribute('aria-label',ui(state.recording?'暂停页面采集':'开始页面采集'));
-    const busy=state.jobRunning||state.preparing||state.exporting||receiptBusy;
+    const busy=state.jobRunning||state.preparing||state.exporting||receiptBusy||portfolioBusy;
     captureSwitch.disabled=state.storageFailed;
-    exportButton.disabled=state.exporting||state.preparing||receiptBusy;
+    exportButton.disabled=state.exporting||state.preparing||receiptBusy||portfolioBusy;
     if(identifyButton)identifyButton.disabled=busy||state.storageFailed;
     if(workspaceInfo)putText(workspaceInfo,workspaceEvidence.size?'当前页面已观察 '+workspaceEvidence.size+' 个工作区证据；历史批次不证明登录身份。':'尚未观察工作区，可单独识别；不需要先收集历史。');
     if(customProducts)customProducts.hidden=productSelect.value!=='custom';
@@ -2225,7 +2418,7 @@ return module.exports; })();
       const m=state.metrics,elapsed=((m.finished||Date.now())-m.started)/1000;
       putText(timingInfo,'耗时 '+elapsed.toFixed(1)+' s · 读取/保存 '+(m.read/1000).toFixed(1)+' s · 等待 '+(m.wait/1000).toFixed(1)+' s');
     }
-    if(formatSelect)formatSelect.disabled=state.exporting;
+    if(formatSelect)formatSelect.disabled=state.exporting||portfolioBusy;
     if (runSelect) {
       runSelect.disabled=busy;
       const history = runSelect.value && runSelect.value !== state.runId;
@@ -2252,6 +2445,7 @@ return module.exports; })();
         jobStatus.setAttribute('data-state','ready');
       }
     }
+    renderDashboard(busy);
   }
 
   function mount() {
@@ -2260,7 +2454,7 @@ return module.exports; })();
     panel = document.createElement('div'); panel.id = 'claude-export-suite';
     panel.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483000';
     const root = panel.attachShadow({mode:'open'}), style = document.createElement('style');
-    style.textContent = ":host {\n  color-scheme: light dark;\n  --bg: #fcfbf8; --surface: #f4f2ed; --hover: #ebe8e1;\n  --ink: #282723; --muted: #69665f; --border: #dfdcd4;\n  --accent: #ad5035; --accent-hover: #97442d; --accent-ink: #fff;\n  --ring: #a54b32; --positive: #47735a;\n  color: var(--ink);\n  font: 13px/1.5 system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif;\n}\n@media (prefers-color-scheme: dark) {\n  :host {\n    --bg: #272623; --surface: #302f2b; --hover: #3c3934;\n    --ink: #f1eee7; --muted: #b9b3a9; --border: #48443e;\n    --accent: #d28a6d; --accent-hover: #e3a084; --accent-ink: #29211c;\n    --ring: #e5a48a; --positive: #a5c6aa;\n  }\n}\n* { box-sizing: border-box; }\n[hidden] { display: none !important; }\np { margin: 0; overflow-wrap: anywhere; }\nbutton, select, input { font: inherit; color: inherit; }\nbutton, select, input, summary { -webkit-tap-highlight-color: transparent; }\nbutton, select, summary { cursor: pointer; }\nbutton, select, input { transition: background .16s, border-color .16s, box-shadow .16s, transform .13s, opacity .16s; }\nbutton:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }\nbutton:disabled, input:disabled, select:disabled { opacity: .5; cursor: not-allowed; }\nbutton:not(:disabled):active { transform: translateY(1px) scale(.98); }\ndetails.shell {\n  border: 1px solid var(--border); border-radius: 18px; background: var(--bg);\n  box-shadow: 0 12px 40px #0003, 0 2px 8px #0001; width: max-content;\n  max-width: calc(100vw - 32px); overflow: clip;\n}\ndetails.shell[open] { width: 414px; }\nsummary { list-style: none; user-select: none; }\nsummary::-webkit-details-marker { display: none; }\n.shell > summary {\n  display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 12px 16px;\n  font-weight: 650; letter-spacing: -.025em;\n  transition: background .16s; white-space: nowrap;\n}\n.shell > summary:hover { background: var(--surface); }\n.shell > summary::before {\n  content: \"\"; display: block; width: 19px; height: 19px; flex: 0 0 19px;\n  background: var(--accent); mask: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3'/%3E%3C/svg%3E\") center/contain no-repeat;\n}\n.shell > summary::after, .disclosure > summary::after {\n  content: \"\"; width: 7px; height: 7px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted);\n  transform: rotate(45deg); margin-left: auto; transition: transform .2s;\n}\n.shell[open] > summary::after, .disclosure[open] > summary::after { transform: rotate(225deg); }\n.shell[open] > summary { font-size: 16px; min-height: 54px; border-bottom: 1px solid var(--border); }\n.shell[open] > .body { animation: enter .18s ease-out; }\n.body { display: flex; flex-direction: column; max-height: min(76vh, 620px); max-height: min(76dvh, 620px); }\n.body > section { padding: 18px 18px 12px; overflow-y: auto; min-height: 0; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }\n.eyebrow { color: var(--muted); font-size: 10px; letter-spacing: .085em; text-transform: uppercase; }\n.intro { font-family: Georgia, \"Times New Roman\", serif; font-size: 23px; line-height: 1.25; letter-spacing: -.035em; margin: 5px 0 7px; }\n.description { font-size: 12px; color: var(--muted); line-height: 1.6; }\n.stats { font-size: 11px; color: var(--muted); margin-top: 8px; font-variant-numeric: tabular-nums; }\n.fields { margin: 17px 0 13px; display: grid; gap: 9px; }\n.field-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: center; }\n.field { display: block; font-size: 12px; font-weight: 550; }\nselect, input[type=number] {\n  width: 100%; min-height: 36px; border: 1px solid var(--border); border-radius: 9px;\n  background: var(--bg); padding: 7px 32px 7px 10px; min-width: 0;\n}\nselect { appearance: none; background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23938b80' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\"); background-repeat: no-repeat; background-position: right 9px center; text-overflow: ellipsis; }\nselect:not(:disabled):hover, input[type=number]:not(:disabled):hover { border-color: var(--muted); background-color: var(--surface); }\n@supports (appearance: base-select) and selector(::picker(select)) {\n  select, ::picker(select) { appearance: base-select; }\n  select { background-image: none; padding: 7px 10px; align-items: center; }\n  select::picker-icon { color: var(--muted); transition: rotate .18s; }\n  select:open::picker-icon { rotate: 180deg; }\n  ::picker(select) {\n    background: var(--bg); color: var(--ink); border: 1px solid var(--border);\n    border-radius: 12px; padding: 5px; box-shadow: 0 8px 24px #0003; margin-block: 5px;\n    opacity: 0; transform: translateY(-4px);\n    transition: opacity .16s, transform .16s, display .16s allow-discrete, overlay .16s allow-discrete;\n  }\n  select:open::picker(select) { opacity: 1; transform: translateY(0); }\n  @starting-style { select:open::picker(select) { opacity: 0; transform: translateY(-4px); } }\n  option { padding: 9px 10px; border-radius: 7px; gap: 7px; }\n  option:hover, option:focus { background: var(--hover); }\n  option:checked { background: var(--surface); font-weight: 600; }\n  option::checkmark { color: var(--accent); order: 1; margin-left: auto; }\n}\n.job-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin: 14px 0 9px; }\n.job { font-size: 12px; line-height: 1.6; white-space: pre-line; font-variant-numeric: tabular-nums; }\n.job[data-state=running] { color: var(--ink); }\n.job[data-state=running]::before { content: \"\"; display: block; height: 3px; border-radius: 2px; margin-bottom: 9px; background: linear-gradient(90deg, transparent 0%, var(--accent) 46%, transparent 90%) 0/50% 100% no-repeat; animation: activity 1.5s ease-in-out infinite; }\n.notice { font-size: 11px; line-height: 1.55; color: var(--muted); margin: 7px 0 0; }\n.disclosure { border-bottom: 1px solid var(--border); }\n.disclosure > summary { display: flex; gap: 12px; align-items: center; padding: 12px 2px; font-weight: 550; font-size: 12px; }\n.disclosure > summary:hover { color: var(--accent); }\n.disclosure[open] > .drawer { animation: enter .18s ease-out; }\n.drawer { display: grid; gap: 12px; padding: 2px 0 14px; }\n.drawer .fields { margin: 0; }\n.budget { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); }\n.budget button { background: transparent; border: 1px solid transparent; min-height: 31px; padding: 4px 3px; border-radius: 7px; font-size: 11px; white-space: nowrap; }\n.budget button[aria-pressed=true] { background: var(--bg); border-color: var(--border); box-shadow: 0 1px 4px #0001; color: var(--ink); font-weight: 650; }\n.budget button:not(:disabled):hover { background: var(--hover); }\n.budget-note { color: var(--muted); font-size: 11px; line-height: 1.6; }\n.check { display: flex; gap: 10px; align-items: center; justify-content: space-between; cursor: pointer; min-height: 34px; }\n.check span { font-size: 12px; }\ninput[type=checkbox] {\n  appearance: none; position: relative; width: 34px; height: 20px; border: 1px solid var(--border);\n  border-radius: 100px; background: var(--hover); flex: 0 0 34px; margin: 0; cursor: pointer;\n}\ninput[type=checkbox]::before {\n  content: \"\"; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;\n  background: var(--bg); border-radius: 50%; box-shadow: 0 1px 3px #0003; transition: transform .18s cubic-bezier(.2,.8,.2,1);\n}\ninput[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }\ninput[type=checkbox]:checked::before { transform: translateX(14px); background: var(--accent-ink); }\n.check:has(input:disabled) { cursor: default; opacity: .7; }\n.actions { display: flex; gap: 7px; flex-wrap: wrap; }\n.actions button { flex: 1 1 auto; min-height: 36px; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 7px 10px; font-weight: 550; font-size: 12px; }\n.actions button:not(:disabled):hover { background: var(--hover); }\n.actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }\n.actions button.primary:not(:disabled):hover { background: var(--accent-hover); border-color: var(--accent-hover); box-shadow: 0 3px 9px #0002; }\n.actions button.quiet { border-color: transparent; background: transparent; font-weight: 500; color: var(--muted); }\n.body > footer { padding: 11px 18px 14px; flex-shrink: 0; border-top: 1px solid var(--border); background: var(--bg); }\n.footer-hint { color: var(--muted); font-size: 11px; margin-bottom: 7px; }\n.main-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }\n.main-actions button { min-height: 40px; }\n.secondary-actions { margin-top: 5px; }\n.secondary-actions button { min-height: 29px; padding: 4px 8px; }\n.fine { color: var(--muted); font-size: 10px; margin-top: 9px; }\nsmall { display: block; font-size: 11px; color: var(--muted); line-height: 1.6; }\n@keyframes enter { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }\n@keyframes activity { from { background-position: -100% 0; } to { background-position: 200% 0; } }\n@media (max-width: 420px) {\n  details.shell[open] { width: calc(100vw - 32px); }\n  .body > section { padding: 13px 13px 9px; }\n  .body > footer { padding: 9px 13px 11px; }\n  .intro { font-size: 21px; }\n  .field-row { grid-template-columns: 65px minmax(0,1fr); gap: 6px; }\n}\n@media (prefers-reduced-motion: reduce) { *, *::before, *::after, ::picker(select) { animation: none !important; transition: none !important; } }\n@media (forced-colors: active) { input[type=checkbox] { appearance: auto; width: 20px; height: 20px; } input[type=checkbox]::before { display: none; } }\n\n/* The actual userscript entry is a compact floating control, not a web app. */\ndetails.shell:not([open]) { width:48px; height:48px; border-radius:50%; }\n.shell:not([open]) > summary { width:46px; height:46px; min-height:46px; padding:0; justify-content:center; font-size:0; gap:0; position:relative; }\n.shell:not([open]) > summary::before { width:21px; height:21px; flex:0 0 21px; }\n.shell:not([open]) > summary::after { width:8px;height:8px;border:2px solid var(--bg);background:var(--muted);border-radius:50%;transform:none;position:absolute;right:5px;bottom:5px; }\n.shell:not([open]) > summary[data-active=true]::after { background:var(--positive); }\n.shell:not([open]) > summary[data-working=true]::after { background:var(--accent); animation: pulse 1.6s ease-in-out infinite; }\n.shell > summary { touch-action:none; }\n.format-row { margin:0 0 9px; }\n.format-row .field-row { grid-template-columns:44px minmax(0,1fr); }\n.observe-actions { margin-top:5px; justify-content:flex-end; }\n.observe-actions button { flex:0 1 auto; padding:3px 7px; min-height:27px; font-size:11px; }\n@keyframes pulse { 50% { opacity:.45; } }\n\n.batch-list { max-height:175px;overflow:auto;display:grid;gap:4px; }\n.batch-option { display:flex;gap:8px;align-items:center;padding:5px;border-radius:7px;font-size:11px;overflow-wrap:anywhere;cursor:pointer; }\n.batch-option:hover { background:var(--surface); }\n.batch-option input[type=checkbox] { flex:0 0 27px;width:27px;height:17px; }\n.batch-option input[type=checkbox]::before { width:11px;height:11px; }\n.batch-option input[type=checkbox]:checked::before { transform:translateX(10px); }\n\n.locale-row {display:flex;align-items:center;justify-content:space-between;gap:8px}\n.locale-row .eyebrow {flex:1;min-width:0}\n.locale-row button {background:transparent;color:var(--muted);border:0;cursor:pointer;font:inherit;font-size:11px;padding:5px 2px;white-space:nowrap}\n.locale-row button:hover {color:var(--accent)}\n.discovery-hint {font-size:11px;line-height:1.5;color:var(--muted);margin:0 0 10px}\n\n.product-picker {display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;padding:9px 0 6px}\n.product-picker[hidden]{display:none}\n.product-picker .check{font-size:11px}\n.workspace-info,.timing-info{display:block;font-size:11px;color:var(--muted);line-height:1.5}\n.workspace-actions{justify-content:flex-end;margin:2px 0 8px}\n.catalog-filters{display:grid;grid-template-columns:1fr 1fr;gap:6px}\n.catalog-filters input{grid-column:1/-1;width:100%;min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:8px;font:inherit}\n.catalog-filters select{min-width:0;width:100%}\n.batch-text{min-width:0;display:flex;flex-direction:column;gap:2px}\n.batch-text small{font-size:10px;line-height:1.4;color:var(--muted)}\ninput[type=file]{font-size:11px;max-width:100%}\n"; root.appendChild(style);
+    style.textContent = ":host {\n  color-scheme: light dark;\n  --bg: #fcfbf8; --surface: #f4f2ed; --hover: #ebe8e1;\n  --ink: #282723; --muted: #69665f; --border: #dfdcd4;\n  --accent: #ad5035; --accent-hover: #97442d; --accent-ink: #fff;\n  --ring: #a54b32; --positive: #47735a;\n  color: var(--ink);\n  font: 13px/1.5 system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif;\n}\n@media (prefers-color-scheme: dark) {\n  :host {\n    --bg: #272623; --surface: #302f2b; --hover: #3c3934;\n    --ink: #f1eee7; --muted: #b9b3a9; --border: #48443e;\n    --accent: #d28a6d; --accent-hover: #e3a084; --accent-ink: #29211c;\n    --ring: #e5a48a; --positive: #a5c6aa;\n  }\n}\n* { box-sizing: border-box; }\n[hidden] { display: none !important; }\np { margin: 0; overflow-wrap: anywhere; }\nbutton, select, input { font: inherit; color: inherit; }\nbutton, select, input, summary { -webkit-tap-highlight-color: transparent; }\nbutton, select, summary { cursor: pointer; }\nbutton, select, input { transition: background .16s, border-color .16s, box-shadow .16s, transform .13s, opacity .16s; }\nbutton:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }\nbutton:disabled, input:disabled, select:disabled { opacity: .5; cursor: not-allowed; }\nbutton:not(:disabled):active { transform: translateY(1px) scale(.98); }\ndetails.shell {\n  border: 1px solid var(--border); border-radius: 18px; background: var(--bg);\n  box-shadow: 0 12px 40px #0003, 0 2px 8px #0001; width: max-content;\n  max-width: calc(100vw - 32px); overflow: clip;\n}\ndetails.shell[open] { width: 414px; }\nsummary { list-style: none; user-select: none; }\nsummary::-webkit-details-marker { display: none; }\n.shell > summary {\n  display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 12px 16px;\n  font-weight: 650; letter-spacing: -.025em;\n  transition: background .16s; white-space: nowrap;\n}\n.shell > summary:hover { background: var(--surface); }\n.shell > summary::before {\n  content: \"\"; display: block; width: 19px; height: 19px; flex: 0 0 19px;\n  background: var(--accent); mask: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3'/%3E%3C/svg%3E\") center/contain no-repeat;\n}\n.shell > summary::after, .disclosure > summary::after {\n  content: \"\"; width: 7px; height: 7px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted);\n  transform: rotate(45deg); margin-left: auto; transition: transform .2s;\n}\n.shell[open] > summary::after, .disclosure[open] > summary::after { transform: rotate(225deg); }\n.shell[open] > summary { font-size: 16px; min-height: 54px; border-bottom: 1px solid var(--border); }\n.shell[open] > .body { animation: enter .18s ease-out; }\n.body { display: flex; flex-direction: column; max-height: min(76vh, 620px); max-height: min(76dvh, 620px); }\n.body > section { padding: 18px 18px 12px; overflow-y: auto; min-height: 0; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }\n.eyebrow { color: var(--muted); font-size: 10px; letter-spacing: .085em; text-transform: uppercase; }\n.intro { font-family: Georgia, \"Times New Roman\", serif; font-size: 23px; line-height: 1.25; letter-spacing: -.035em; margin: 5px 0 7px; }\n.description { font-size: 12px; color: var(--muted); line-height: 1.6; }\n.stats { font-size: 11px; color: var(--muted); margin-top: 8px; font-variant-numeric: tabular-nums; }\n.fields { margin: 17px 0 13px; display: grid; gap: 9px; }\n.field-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: center; }\n.field { display: block; font-size: 12px; font-weight: 550; }\nselect, input[type=number] {\n  width: 100%; min-height: 36px; border: 1px solid var(--border); border-radius: 9px;\n  background: var(--bg); padding: 7px 32px 7px 10px; min-width: 0;\n}\nselect { appearance: none; background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23938b80' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\"); background-repeat: no-repeat; background-position: right 9px center; text-overflow: ellipsis; }\nselect:not(:disabled):hover, input[type=number]:not(:disabled):hover { border-color: var(--muted); background-color: var(--surface); }\n@supports (appearance: base-select) and selector(::picker(select)) {\n  select, ::picker(select) { appearance: base-select; }\n  select { background-image: none; padding: 7px 10px; align-items: center; }\n  select::picker-icon { color: var(--muted); transition: rotate .18s; }\n  select:open::picker-icon { rotate: 180deg; }\n  ::picker(select) {\n    background: var(--bg); color: var(--ink); border: 1px solid var(--border);\n    border-radius: 12px; padding: 5px; box-shadow: 0 8px 24px #0003; margin-block: 5px;\n    opacity: 0; transform: translateY(-4px);\n    transition: opacity .16s, transform .16s, display .16s allow-discrete, overlay .16s allow-discrete;\n  }\n  select:open::picker(select) { opacity: 1; transform: translateY(0); }\n  @starting-style { select:open::picker(select) { opacity: 0; transform: translateY(-4px); } }\n  option { padding: 9px 10px; border-radius: 7px; gap: 7px; }\n  option:hover, option:focus { background: var(--hover); }\n  option:checked { background: var(--surface); font-weight: 600; }\n  option::checkmark { color: var(--accent); order: 1; margin-left: auto; }\n}\n.job-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin: 14px 0 9px; }\n.job { font-size: 12px; line-height: 1.6; white-space: pre-line; font-variant-numeric: tabular-nums; }\n.job[data-state=running] { color: var(--ink); }\n.job[data-state=running]::before { content: \"\"; display: block; height: 3px; border-radius: 2px; margin-bottom: 9px; background: linear-gradient(90deg, transparent 0%, var(--accent) 46%, transparent 90%) 0/50% 100% no-repeat; animation: activity 1.5s ease-in-out infinite; }\n.notice { font-size: 11px; line-height: 1.55; color: var(--muted); margin: 7px 0 0; }\n.disclosure { border-bottom: 1px solid var(--border); }\n.disclosure > summary { display: flex; gap: 12px; align-items: center; padding: 12px 2px; font-weight: 550; font-size: 12px; }\n.disclosure > summary:hover { color: var(--accent); }\n.disclosure[open] > .drawer { animation: enter .18s ease-out; }\n.drawer { display: grid; gap: 12px; padding: 2px 0 14px; }\n.drawer .fields { margin: 0; }\n.budget { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); }\n.budget button { background: transparent; border: 1px solid transparent; min-height: 31px; padding: 4px 3px; border-radius: 7px; font-size: 11px; white-space: nowrap; }\n.budget button[aria-pressed=true] { background: var(--bg); border-color: var(--border); box-shadow: 0 1px 4px #0001; color: var(--ink); font-weight: 650; }\n.budget button:not(:disabled):hover { background: var(--hover); }\n.budget-note { color: var(--muted); font-size: 11px; line-height: 1.6; }\n.check { display: flex; gap: 10px; align-items: center; justify-content: space-between; cursor: pointer; min-height: 34px; }\n.check span { font-size: 12px; }\ninput[type=checkbox] {\n  appearance: none; position: relative; width: 34px; height: 20px; border: 1px solid var(--border);\n  border-radius: 100px; background: var(--hover); flex: 0 0 34px; margin: 0; cursor: pointer;\n}\ninput[type=checkbox]::before {\n  content: \"\"; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;\n  background: var(--bg); border-radius: 50%; box-shadow: 0 1px 3px #0003; transition: transform .18s cubic-bezier(.2,.8,.2,1);\n}\ninput[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }\ninput[type=checkbox]:checked::before { transform: translateX(14px); background: var(--accent-ink); }\n.check:has(input:disabled) { cursor: default; opacity: .7; }\n.actions { display: flex; gap: 7px; flex-wrap: wrap; }\n.actions button { flex: 1 1 auto; min-height: 36px; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 7px 10px; font-weight: 550; font-size: 12px; }\n.actions button:not(:disabled):hover { background: var(--hover); }\n.actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }\n.actions button.primary:not(:disabled):hover { background: var(--accent-hover); border-color: var(--accent-hover); box-shadow: 0 3px 9px #0002; }\n.actions button.quiet { border-color: transparent; background: transparent; font-weight: 500; color: var(--muted); }\n.body > footer { padding: 11px 18px 14px; flex-shrink: 0; border-top: 1px solid var(--border); background: var(--bg); }\n.footer-hint { color: var(--muted); font-size: 11px; margin-bottom: 7px; }\n.main-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }\n.main-actions button { min-height: 40px; }\n.secondary-actions { margin-top: 5px; }\n.secondary-actions button { min-height: 29px; padding: 4px 8px; }\n.fine { color: var(--muted); font-size: 10px; margin-top: 9px; }\nsmall { display: block; font-size: 11px; color: var(--muted); line-height: 1.6; }\n@keyframes enter { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }\n@keyframes activity { from { background-position: -100% 0; } to { background-position: 200% 0; } }\n@media (max-width: 420px) {\n  details.shell[open] { width: calc(100vw - 32px); }\n  .body > section { padding: 13px 13px 9px; }\n  .body > footer { padding: 9px 13px 11px; }\n  .intro { font-size: 21px; }\n  .field-row { grid-template-columns: 65px minmax(0,1fr); gap: 6px; }\n}\n@media (prefers-reduced-motion: reduce) { *, *::before, *::after, ::picker(select) { animation: none !important; transition: none !important; } }\n@media (forced-colors: active) { input[type=checkbox] { appearance: auto; width: 20px; height: 20px; } input[type=checkbox]::before { display: none; } }\n\n/* The actual userscript entry is a compact floating control, not a web app. */\ndetails.shell:not([open]) { width:48px; height:48px; border-radius:50%; }\n.shell:not([open]) > summary { width:46px; height:46px; min-height:46px; padding:0; justify-content:center; font-size:0; gap:0; position:relative; }\n.shell:not([open]) > summary::before { width:21px; height:21px; flex:0 0 21px; }\n.shell:not([open]) > summary::after { width:8px;height:8px;border:2px solid var(--bg);background:var(--muted);border-radius:50%;transform:none;position:absolute;right:5px;bottom:5px; }\n.shell:not([open]) > summary[data-active=true]::after { background:var(--positive); }\n.shell:not([open]) > summary[data-working=true]::after { background:var(--accent); animation: pulse 1.6s ease-in-out infinite; }\n.shell > summary { touch-action:none; }\n.format-row { margin:0 0 9px; }\n.format-row .field-row { grid-template-columns:44px minmax(0,1fr); }\n.observe-actions { margin-top:5px; justify-content:flex-end; }\n.observe-actions button { flex:0 1 auto; padding:3px 7px; min-height:27px; font-size:11px; }\n@keyframes pulse { 50% { opacity:.45; } }\n\n.batch-list { max-height:175px;overflow:auto;display:grid;gap:4px; }\n.batch-option { display:flex;gap:8px;align-items:center;padding:5px;border-radius:7px;font-size:11px;overflow-wrap:anywhere;cursor:pointer; }\n.batch-option:hover { background:var(--surface); }\n.batch-option input[type=checkbox] { flex:0 0 27px;width:27px;height:17px; }\n.batch-option input[type=checkbox]::before { width:11px;height:11px; }\n.batch-option input[type=checkbox]:checked::before { transform:translateX(10px); }\n\n.locale-row {display:flex;align-items:center;justify-content:space-between;gap:8px}\n.locale-row .eyebrow {flex:1;min-width:0}\n.locale-row button {background:transparent;color:var(--muted);border:0;cursor:pointer;font:inherit;font-size:11px;padding:5px 2px;white-space:nowrap}\n.locale-row button:hover {color:var(--accent)}\n.discovery-hint {font-size:11px;line-height:1.5;color:var(--muted);margin:0 0 10px}\n\n.product-picker {display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;padding:9px 0 6px}\n.product-picker[hidden]{display:none}\n.product-picker .check{font-size:11px}\n.workspace-info,.timing-info{display:block;font-size:11px;color:var(--muted);line-height:1.5}\n.workspace-actions{justify-content:flex-end;margin:2px 0 8px}\n.catalog-filters{display:grid;grid-template-columns:1fr 1fr;gap:6px}\n.catalog-filters input{grid-column:1/-1;width:100%;min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:8px;font:inherit}\n.catalog-filters select{min-width:0;width:100%}\n.batch-text{min-width:0;display:flex;flex-direction:column;gap:2px}\n.batch-text small{font-size:10px;line-height:1.4;color:var(--muted)}\ninput[type=file]{font-size:11px;max-width:100%}\n\n/* Expanded dashboard remains inside the draggable userscript, not a new page. */\n.shell[open][data-mode=dashboard]{width:784px}\n.shell[data-mode=dashboard] .body{max-height:min(84dvh,760px)}\n.shell[data-mode=dashboard] .body>section{padding:16px 20px}\n.dashboard-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:4px;background:var(--surface);border:1px solid var(--border);border-radius:12px;margin:12px 0 15px}\n.dashboard-nav button{border:1px solid transparent;background:transparent;min-height:36px;border-radius:8px;font-size:12px;padding:6px;color:var(--muted)}\n.dashboard-nav button[aria-pressed=true]{background:var(--bg);border-color:var(--border);color:var(--ink);font-weight:650;box-shadow:0 1px 3px #0001}\n.dashboard-nav button:hover{background:var(--hover)}\n.shell[data-mode=dashboard] .overview-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px;align-items:start}\n.dashboard-overview{border-left:1px solid var(--border);padding-left:20px}\n.dashboard-heading{font:normal 23px/1.25 Georgia,serif;letter-spacing:-.025em;margin:5px 0 12px}\n.dashboard-kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0 12px}\n.dashboard-stat{padding:11px 12px;background:var(--surface);border:1px solid var(--border);border-radius:11px;min-width:0}\n.dashboard-value{font-size:23px;font-weight:650;line-height:1.35;letter-spacing:-.035em;font-variant-numeric:tabular-nums}\n.dashboard-selection{padding:9px 0;margin:7px 0;border-block:1px solid var(--border);font-size:12px;color:var(--ink);overflow-wrap:anywhere}\n.dashboard-subheading{font-size:12px;font-weight:650;margin:12px 0 5px}\n.dashboard-products{display:grid;gap:0;margin-bottom:8px}\n.dashboard-product{display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--border);padding:7px 0;font-size:12px}\n.dashboard-product small{text-align:right;overflow-wrap:anywhere}\n.shell[data-mode=dashboard] .batch-list{max-height:300px}\n.shell[data-mode=dashboard] .batch-option{padding:8px;border-bottom:1px solid var(--border)}\n.dashboard-library,.dashboard-settings,.dashboard-diagnostics{animation:enter .18s ease-out}\n.diagnostic-lines{white-space:pre-line;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px;line-height:1.65;font-size:12px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}\n.dashboard-footer-status{color:var(--muted);font-size:11px;margin-bottom:6px;overflow-wrap:anywhere}\n.shell[data-mode=dashboard] .main-actions:has(button[hidden]){grid-template-columns:1fr}\n.catalog-filters input{color:var(--ink)}\n@media(max-width:700px){\n .shell[open][data-mode=dashboard]{width:calc(100vw - 32px)}\n .shell[data-mode=dashboard] .overview-grid{grid-template-columns:1fr;gap:10px}\n .dashboard-overview{border-left:0;border-top:1px solid var(--border);padding:12px 0 0}\n .shell[data-mode=dashboard] .body{max-height:min(78dvh,700px)}\n .dashboard-value{font-size:20px}\n}\n@media(prefers-reduced-motion:reduce){.dashboard-library,.dashboard-settings,.dashboard-diagnostics{animation:none}}\n"; root.appendChild(style);
     function el(tag, cls, text) {
       const n=document.createElement(tag);
       if(cls)n.className=cls;
@@ -2283,13 +2477,35 @@ return module.exports; })();
       input.type='checkbox';input.checked=true;localAria(input,accessibleName);label.append(span,input);parent.appendChild(label);return input;
     }
     const details=el('details','shell');titleBox=el('summary');details.appendChild(titleBox);
-    const body=el('div','body'),section=el('section');
+    const body=el('div','body'),section=el('section');prefs=readPreferences();
+    const quick=el('div','quick-pane'),overviewWrap=el('div','overview-grid'),overview=el('div','dashboard-overview'),settingsPane=el('div','dashboard-settings'),historyPane=el('div','dashboard-library'),diagnostics=el('div','dashboard-diagnostics');
     const eyebrow=el('p','eyebrow','Your conversations, together');
     const intro=el('p','intro','把你的 Claude 历史带走。');
     const description=el('p','description','Chat、Code、Duet、项目、作品与计划。私有归档，不上传。');
     countBox=el('p','stats');
-    const top=el('div','locale-row');top.append(eyebrow,button('English / 中文',()=>changeLanguage(root),'quiet','切换语言'));
-    section.append(top,intro,description,countBox);
+    const toggle=button('Dashboard',()=>setDashboard(!dashboardMode),'quiet','切换 Dashboard');
+    const top=el('div','locale-row');top.append(eyebrow,button('English / 中文',()=>changeLanguage(root),'quiet','切换语言'),toggle);
+    const nav=el('nav','dashboard-nav');nav.setAttribute('role','group');nav.setAttribute('aria-label','Dashboard');
+    const tabs=new Map();
+    for(const [key,label] of [['overview','总览'],['library','档案库'],['settings','高级设置'],['diagnostics','诊断']]){
+      const b=button(label,()=>setDashboard(true,key),'','Dashboard '+key);tabs.set(key,b);nav.appendChild(b);
+    }
+    nav.hidden=true;overview.hidden=true;diagnostics.hidden=true;
+    quick.append(intro,description,countBox);overviewWrap.append(quick,overview);section.append(top,nav,overviewWrap);
+    const values=new Map(),kpis=el('div','dashboard-kpis');
+    overview.append(el('p','eyebrow','LOCAL LIBRARY'),el('p','dashboard-heading','归档总览'));
+    for(const [key,label] of [['batches','本地批次'],['responses','响应记录'],['bytes','缓存估算'],['unverified','待核验字节记录']]){
+      const box=el('div','dashboard-stat'),val=el('p','dashboard-value','—');values.set(key,val);box.append(el('small',null,label),val);kpis.appendChild(box);
+    }
+    const updated=el('p','description'),selection=el('p','dashboard-selection'),productValues=new Map(),productRows=el('div','dashboard-products');
+    for(const [key,label] of Object.entries(PRODUCT_LABELS)){
+      if(key==='unknown')continue;
+      const row=el('div','dashboard-product'),value=el('small',null,'—');
+      productValues.set(key,value);row.append(el('span',null,label),value);productRows.appendChild(row);
+    }
+    const refreshDash=button('刷新本地索引',()=>refreshRunOptions().catch(e=>{state.lastNotice=String(e.message||e);renderStatus();}),'quiet');
+    const refreshLine=el('nav','actions');refreshLine.append(refreshDash);
+    overview.append(kpis,updated,selection,el('p','dashboard-subheading','产品分布 · 已观察'),productRows,el('small',null,'响应按接口产品计数；批次标签可能重叠。零条不代表云端没有历史。'),refreshLine);
 
     const fields=el('div','fields');
     productSelect=el('select');localAria(productSelect,'产品范围');
@@ -2311,7 +2527,7 @@ return module.exports; })();
     workspaceInfo=el('small','workspace-info');
     identifyButton=button('识别工作区',identifyWorkspace,'quiet');
     const orgTools=el('nav','actions workspace-actions');orgTools.append(identifyButton);
-    section.append(fields,customProducts,workspaceInfo,orgTools,discoveryHint);
+    quick.append(fields,customProducts,workspaceInfo,orgTools,discoveryHint);
     productSelect.addEventListener('change',renderStatus);
     const card=el('div','job-card');jobStatus=el('p','job');statusBox=el('p','notice');statusBox.setAttribute('role','status');
     captureSwitch=button('',()=>{
@@ -2321,7 +2537,7 @@ return module.exports; })();
       renderStatus();
     },'quiet');
     const observeActions=el('nav','actions observe-actions');observeActions.append(captureSwitch);
-    timingInfo=el('small','timing-info');card.append(jobStatus,statusBox,timingInfo,observeActions);section.appendChild(card);
+    timingInfo=el('small','timing-info');card.append(jobStatus,statusBox,timingInfo,observeActions);quick.appendChild(card);
 
     let advanced;
     [advancedDetails,advanced]=disclosure('高级设置');
@@ -2345,7 +2561,19 @@ return module.exports; })();
     const dom=button('记录当前页面',()=>saveDom(true).then(result=>{if(result.saved)state.lastNotice='已记录页面观察；DOM 不是原始会话全量。';renderStatus();}));
     extra.append(dom);advanced.appendChild(extra);
     advanced.appendChild(el('small',null,'容量保护：单响应 32 MiB · 每批 64 MiB · 页面观察 8 MiB。达到上限先导出，再按断点续作。'));
-    section.appendChild(advancedDetails);
+    const delay=el('select');localAria(delay,'请求节奏');
+    for(const [v,l] of [['1000','标准 · 1 s'],['2000','稳健 · 2 s'],['5000','低频 · 5 s']])option(delay,v,l);
+    delay.value=String(prefs.delayMs);delay.addEventListener('change',()=>savePreferences({...prefs,delayMs:Number(delay.value)}));
+    const pace=el('div','fields');field(pace,'请求节奏',delay,'ces-delay');
+    advanced.append(el('p','dashboard-subheading','新任务节奏'),pace,el('small',null,'不缩短服务端退避。已存在的续作任务保持原节奏。'));
+    const zipChecks=new Map(),zipFields=el('div','zip-options');
+    for(const [key,label] of [['markdown','Markdown 阅读版'],['jsonl','JSONL AI 记录'],['directAssets','独立附件文件']]){
+      const n=check(zipFields,label,'ZIP '+key);n.checked=prefs[key];n.addEventListener('change',()=>savePreferences({...prefs,[key]:n.checked}));zipChecks.set(key,n);
+    }
+    const profiles=el('nav','actions');
+    profiles.append(button('完整包',()=>savePreferences({...prefs,markdown:true,jsonl:true,directAssets:true})),button('轻量原始包',()=>savePreferences({...prefs,markdown:false,jsonl:false,directAssets:false})));
+    advanced.append(el('p','dashboard-subheading','ZIP 内容'),profiles,zipFields,el('small',null,'原始响应、覆盖报告和哈希清单始终保留。未选的阅读版不会生成。仅影响 ZIP，不改变云端采集。'));
+    settingsPane.appendChild(advancedDetails);section.appendChild(settingsPane);
 
     let history;
     [historicalDetails,history]=disclosure('历史批次与续作');
@@ -2379,7 +2607,18 @@ return module.exports; })();
     backup.append(receiptInfo,el('small',null,'选择已下载的本工具原生 ZIP，核验实际成员和响应哈希；只保存索引，不把历史正文复制回缓存。'),receiptFile,cacheInfo,clearReceiptsButton,el('small',null,'原始缓存暂不自动删除：旧版本标签、断点和资产依赖可能仍引用它。清除索引不会删除任何正文。'));
     combine.append(el('small',null,'按产品、会话 ID、日期与响应备份状态筛选。选择的是完整批次，不是单个会话；混合批次保留全部来源。自动建议不会猜测不同账号归属。'),filters,smart,batchCount,batchList,batchMore,clear,backupDetails);
     history.appendChild(combineDetails);
-    section.append(historicalDetails,el('p','fine','Independent utility · 私有保存 · 仅限授权可读内容'));
+    historyPane.appendChild(historicalDetails);
+    const [portfolioDetails,portfolio]=disclosure('合并旧 ZIP 归档集合');
+    const portfolioFile=el('input');portfolioFile.type='file';portfolioFile.multiple=true;portfolioFile.accept='.zip,application/zip';localAria(portfolioFile,'选择多个旧 ZIP');
+    const packSet=button('核验并打包原件',packArchiveSet,'primary');
+    const setActions=el('nav','actions');setActions.append(packSet);
+    portfolio.append(el('small',null,'选择 2–8 个本工具原生 ZIP，总计最多 128 MiB。独立核验并原样保存每份文件；不导入浏览器缓存、不联网、不合并身份。'),portfolioFile,setActions,el('small',null,'集合可交给 archive.py 一次性整理为可读及机器可读归档。'));
+    historyPane.appendChild(portfolioDetails);section.appendChild(historyPane);
+    const diagHeading=el('p','dashboard-heading','读取与覆盖诊断'),diagJob=el('p','dashboard-selection'),http=el('p','diagnostic-lines'),issues=el('p','diagnostic-lines'),assetDiag=el('p','diagnostic-lines');
+    const diagDownload=button('下载无正文诊断 JSON',downloadDiagnostics,'');
+    const diagActions=el('nav','actions');diagActions.append(diagDownload);
+    diagnostics.append(diagHeading,el('small',null,'正在运行时显示本轮任务，否则显示所选批次最近任务。以下是记录数量，不是完整会话数量。'),diagJob,el('p','dashboard-subheading','HTTP 状态'),http,el('p','dashboard-subheading','缺口与问题类型'),issues,el('p','dashboard-subheading','附件处置'),assetDiag,diagActions,el('small',null,'诊断包不含聊天正文、URL、账号 ID、文件名和原始错误文本；可在分享前自行复核。'));
+    section.append(diagnostics,el('p','fine','Independent utility · 私有保存 · 仅限授权可读内容'));
 
     const footer=el('footer'),actions=el('nav','actions main-actions'),secondary=el('nav','actions secondary-actions');
     selectedRunHint=el('p','footer-hint');
@@ -2394,7 +2633,10 @@ return module.exports; })();
     currentButton=button('仅当前会话',()=>startReading(true),'quiet','读取当前会话');
     pauseButton=button('暂停读取',()=>state.jobController?.abort());
     actions.append(readButton,exportButton);secondary.append(currentButton,pauseButton);
-    footer.append(selectedRunHint,formatRow,actions,secondary);
+    const statusMirror=el('p','dashboard-footer-status');statusMirror.hidden=true;
+    footer.append(statusMirror,selectedRunHint,formatRow,actions,secondary);
+    dash={details,nav,tabs,toggle,overviewWrap,overview,history:historyPane,settings:settingsPane,diagnostics,combine:combineDetails,values,updated,selection,productValues,refresh:refreshDash,jobSummary:diagJob,http,issues,assets:assetDiag,statusMirror,delay,zipChecks,portfolioFile,packSet,diagDownload};
+    details.setAttribute('data-mode','compact');
     body.append(section,footer);details.appendChild(body);root.appendChild(details);document.body.appendChild(panel);renderStatus();
     if(typeof panel.getBoundingClientRect==='function'){
       let right=16,bottom=16,drag=null,suppressClick=false;
@@ -2426,7 +2668,7 @@ return module.exports; })();
       titleBox.addEventListener('pointerup',stopDrag);titleBox.addEventListener('pointercancel',stopDrag);
       titleBox.addEventListener('click',e=>{if(suppressClick){e.preventDefault();e.stopPropagation();suppressClick=false;}},true);
       titleBox.addEventListener('contextmenu',e=>{e.preventDefault();right=16;bottom=16;place();remember();});
-      details.addEventListener('toggle',place);window.addEventListener('resize',place);place();
+      dash.place=place;details.addEventListener('toggle',place);window.addEventListener('resize',place);place();
     }
     refreshRunOptions().then(()=>runCaptures(state.runId)).then(rows=>{refreshOrganizations(rows);return saveDom(false);}).catch(()=>{});
     window.addEventListener?.('storage',event=>{if(event.key===RECEIPT_KEY&&!state.jobRunning&&!state.exporting&&!state.preparing)refreshRunOptions().catch(()=>{});});

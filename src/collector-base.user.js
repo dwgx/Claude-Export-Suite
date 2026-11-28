@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude Export Suite
 // @namespace    claude-export-suite
-// @version      0.7.0
+// @version      0.8.0
 // @description  Claude Chat / Cloud sessions / Duet / Projects / Artifacts / Scheduled 的统一私有归档工具。只读、原文保留、断点和缺口可检查。
 // @match        https://claude.ai/*
 // @grant        none
@@ -16,7 +16,8 @@
   const Core = __SUITE_CORE__;
   const Views = __SUITE_VIEWS__;
   const Catalog = __SUITE_CATALOG__;
-  const VERSION = '0.7.0';
+  const Dashboard = __SUITE_DASHBOARD__;
+  const VERSION = '0.8.0';
   const FORMAT = 'claude-export-suite-capture';
   const DB_NAME = 'claude-export-suite-v1';
   const MAX_CAPTURE_BYTES = 32 * 1024 * 1024;
@@ -49,6 +50,7 @@
   }
 
   function base64(bytes) {
+    if(typeof bytes.toBase64==='function')return bytes.toBase64();
     let text = '';
     for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
     return btoa(text);
@@ -72,7 +74,7 @@
 
   function crc32(bytes) {
     let c = 0xffffffff;
-    for (const b of bytes) c = CRC_TABLE[(c ^ b) & 255] ^ (c >>> 8);
+    for(let i=0;i<bytes.length;i++)c=CRC_TABLE[(c^bytes[i])&255]^(c>>>8);
     return (c ^ 0xffffffff) >>> 0;
   }
 
@@ -81,9 +83,9 @@
     const seen = new Set(), parts = [], directory = [];
     let offset = 0, centralSize = 0;
     for (const entry of entries) {
-      if (typeof entry.name !== 'string' || !entry.name || entry.name.startsWith('/') || entry.name.includes('\\') || entry.name.split('/').some(x => x === '..' || x === '.') || /^[A-Za-z]:/.test(entry.name) || /[\u0000-\u001f]/.test(entry.name)) throw new Error('不安全的归档路径');
-      if (seen.has(entry.name)) throw new Error('重复的归档路径');
-      seen.add(entry.name);
+      if (typeof entry.name !== 'string' || !entry.name || entry.name.startsWith('/') || entry.name.includes('\\') || entry.name.split('/').some(x => !x || x === '..' || x === '.') || /^[A-Za-z]:/.test(entry.name) || /[\u0000-\u001f]/.test(entry.name)) throw new Error('不安全的归档路径');
+      if (seen.has(entry.name.toLowerCase())) throw new Error('重复的归档路径');
+      seen.add(entry.name.toLowerCase());
       const name = encoder.encode(entry.name), bytes = entry.data instanceof Uint8Array ? entry.data : encoder.encode(entry.data);
       if (name.length > 65535 || bytes.length > 0xffffffff || offset + 30 + name.length + bytes.length > 0xffffffff) throw new Error('ZIP32 大小上限；请分批导出');
       const crc = crc32(bytes), local = new Uint8Array(30 + name.length), view = new DataView(local.buffer);
@@ -129,7 +131,7 @@
 
   // Pure helpers are exported only in Node's offline test environment. No page global API.
   if (typeof module !== 'undefined' && module.exports && typeof window === 'undefined') {
-    module.exports = { allowedUrl, safeUrl, base64, concatBytes, crc32, makeZip, requestInfo, requestVersion, versionDate, VERSION, Core, Views, Catalog, limits: { MAX_CAPTURE_BYTES, MAX_SESSION_BYTES, MAX_DOM_BYTES, MAX_EXPORT_BYTES } };
+    module.exports = { allowedUrl, safeUrl, base64, concatBytes, crc32, makeZip, requestInfo, requestVersion, versionDate, VERSION, Core, Views, Catalog, Dashboard, limits: { MAX_CAPTURE_BYTES, MAX_SESSION_BYTES, MAX_DOM_BYTES, MAX_EXPORT_BYTES } };
     return;
   }
   if (window.top !== window.self) return;
@@ -164,7 +166,7 @@
   }
   let databasePromise, panel, titleBox, statusBox, countBox, captureSwitch, exportButton, runSelect;
   let orgSelect, productSelect, readButton, currentButton, pauseButton, resumeButton, jobStatus, maxPagesInput, assetsInput, archivedInput;
-  const UI_EN = Object.freeze({"把你的 Claude 历史带走。": "Take your Claude history with you.", "Chat、Code、Duet、项目、作品与计划。私有归档，不上传。": "Chat, Code, Duet, projects, artifacts and schedules. Local archives, no uploads.", "全部产品（已发现）": "All discovered products", "未分类": "Unclassified", "未绑定组织（仅观察到的来源）": "No workspace bound (observed sources only)", "产品范围": "Products", "组织": "Workspace", "工作区": "Workspace", "高级设置": "Advanced", "每轮读取额度": "Requests per round", "读取额度预设": "Request budget presets", "本轮读取页数上限": "Request budget", "50 次": "50", "200 次": "200", "1,000 次": "1,000", "自定义": "Custom", "读取尝试（含重试，不含附件）；每次续作追加本轮额度，单任务累计最多 5,000 次。": "Attempts include retries, not assets. Resume adds this allowance, up to 5,000 per job.", "包含归档会话": "Include archived chats", "包含已观察到的归档筛选": "Include observed archive filters", "保存可读取的附件": "Save available attachments", "取回受支持的同源资产（其余引用列出缺口）": "Retrieve supported same-origin assets; report other references", "仅读取已发现的入口和受支持的同源资产。续作保留原任务的产品和附件设置。": "Reads reviewed/discovered routes and supported same-origin assets. Resume retains the original job options.", "记录当前页面": "Record visible page", "容量保护：单响应 32 MiB · 每批 64 MiB · 页面观察 8 MiB。达到上限先导出，再按断点续作。": "Limits: 32 MiB per response, 64 MiB per batch, 8 MiB DOM. Export before resuming.", "历史批次与续作": "History & resume", "导出批次": "Export batch", "批次": "Batch", "继续任务": "Resume job", "恢复所选批次断点": "Resume selected batch", "刷新列表": "Refresh list", "刷新批次列表": "Refresh batches", "历史批次不证明当前账号身份；续作前核对工作区。": "Historical batches do not prove the current account. Check workspace before resuming.", "合并多个本地批次": "Combine local batches", "取消合并选择": "Clear selection", "从最近 100 个批次中明确选择最多 40 个。可能含不同工作区；仅合并文件，不合并身份。": "Select up to 40 of the latest 100 batches. Different workspaces may be present; identities remain separate.", "Independent utility · 私有保存 · 仅限授权可读内容": "Independent utility · Local storage · Authorized content only", "导出格式": "Export format", "格式": "Format", "ZIP · 完整采集包（推荐）": "ZIP · Raw + reading views (recommended)", "Markdown · 阅读版": "Markdown · Reading view", "JSONL · AI 记录": "JSONL · AI records", "JSON · 原始采集": "JSON · Raw capture", "收集历史": "Collect history", "读取已观察入口": "Read discovered sources", "下载归档": "Download archive", "导出所选批次": "Download selected batches", "仅当前会话": "Current conversation", "读取当前会话": "Read current conversation", "暂停读取": "Pause reading", "暂停页面采集": "Pause observation", "开始页面采集": "Enable observation", "准备就绪 · 历史覆盖未核验": "Ready · Historical coverage unverified", "尚未观察到响应。可直接收集当前产品的已核对目录；或开启采集后刷新。": "No responses observed yet. Collect the reviewed catalogue for this product, or enable observation and refresh.", "尚未观察到响应。开启采集并刷新，或尝试读取当前会话。": "No responses observed yet. Enable observation and refresh, or try the current conversation.", "已保存页面请求不等于全部历史；导出时检查覆盖报告。": "Saved requests do not establish full history. Check coverage when exporting.", "正在保存本页加载的数据；历史覆盖尚未核验。": "Saving observed responses on this page; historical coverage unverified.", "页面采集尚未开启。可手动读取当前会话，或开启后浏览各产品。": "Observation is off. Read the current conversation or enable observation and visit product pages.", "本标签页采集已开启；刷新以观察初始请求。": "Observation enabled for this tab. Refresh to capture initial requests.", "已暂停页面的新请求采集；主动读取队列需单独暂停。": "New page observations paused. Pause an active read queue separately.", "Duet 当前线程不能由页面地址唯一识别；请使用收集历史。": "Duet thread is not uniquely identified by the page URL. Use Collect history.", "没有已发现的入口；开启页面采集后刷新或打开对应产品。": "No discovered source. Enable observation and refresh, or visit the target product.", "没有已观察到的可读取入口；请核对会话与工作区。": "No observed readable source. Check the conversation and workspace.", "正在按队列读取；每页保存后再推进断点。": "Reading queued sources; each page is saved before advancing.", "读取已停在断点；已保存部分可以导出。": "Reading paused at a checkpoint; saved data can be exported.", "本轮读取已结束；请查看缺口，账号历史完整性仍未核验。": "This round ended. Check gaps; account history remains unverified.", "正在检查所选批次大小…": "Checking selected batch sizes…", "已记录页面观察；DOM 不是原始会话全量。": "Visible page recorded. DOM is not a full conversation export.", "未选择合并批次": "No combined batches selected", "下载：当前批次": "Download: current batch", "准备就绪": "Ready", "正在收集": "Collecting", "已暂停 · 可续作": "Paused · resumable", "达到本轮读取额度": "Round budget reached", "服务限流 · 等待后续作": "Rate limited · wait to resume", "访问失效 · 停止读取": "Access denied · stopped", "读取受阻": "Blocked", "本地保存异常": "Local storage error", "已发现的读取队列结束": "Discovered queue exhausted", "读取结束 · 有缺口": "Finished · gaps remain", "Claude Export · 已暂停": "Claude Export · Paused", "Claude Export · 页面观察中": "Claude Export · Observing", "Claude Export · 观察暂停": "Claude Export · Observation paused", "Claude Export · 读取中": "Claude Export · Reading", "切换语言": "Language", "English / 中文": "English / 中文", "自选多个产品": "Choose multiple products", "识别工作区": "Identify workspace", "本地档案与智能选择": "Local library & smart selection", "筛选档案产品": "Filter archive products", "筛选备份状态": "Filter backup status", "全部产品": "All products", "全部备份状态": "All backup states", "有待备份字节": "Bytes not yet verified", "有未完整响应": "Incomplete responses", "响应字节曾校验": "Response bytes previously verified", "无响应": "No responses", "批次 / 会话 ID / 日期": "Batch / session ID / date", "搜索本地档案": "Search local library", "允许建议未绑定历史（请核对身份）": "Suggest unbound history (review identity)", "允许建议未绑定历史": "Suggest unbound history", "建议响应增量": "Suggest response changes", "建议全部符合项": "Suggest matching batches", "显示更多": "Show more", "旧归档校验与缓存": "Backup verification & cache", "选择旧归档 ZIP": "Choose prior backup ZIP", "清除备份索引": "Clear backup index", "尚未观察工作区，可单独识别；不需要先收集历史。": "No workspace observed. Identify it separately before collection.", "选择已下载的本工具原生 ZIP，核验实际成员和响应哈希；只保存索引，不把历史正文复制回缓存。": "Verify a downloaded native ZIP and its response hashes. Only index metadata is saved, not imported conversation bodies.", "原始缓存暂不自动删除：旧版本标签、断点和资产依赖可能仍引用它。清除索引不会删除任何正文。": "Raw cache is not automatically deleted: older tabs, checkpoints and assets may still depend on it. Clearing the index preserves all content.", "按产品、会话 ID、日期与响应备份状态筛选。选择的是完整批次，不是单个会话；混合批次保留全部来源。自动建议不会猜测不同账号归属。": "Filter by product, session ID, date and response backup status. Selections export whole batches, not individual sessions. Mixed batches retain every source. Suggestions never infer common account identity."});
+  const UI_EN = Object.freeze({"把你的 Claude 历史带走。": "Take your Claude history with you.", "Chat、Code、Duet、项目、作品与计划。私有归档，不上传。": "Chat, Code, Duet, projects, artifacts and schedules. Local archives, no uploads.", "全部产品（已发现）": "All discovered products", "未分类": "Unclassified", "未绑定组织（仅观察到的来源）": "No workspace bound (observed sources only)", "产品范围": "Products", "组织": "Workspace", "工作区": "Workspace", "高级设置": "Advanced", "每轮读取额度": "Requests per round", "读取额度预设": "Request budget presets", "本轮读取页数上限": "Request budget", "50 次": "50", "200 次": "200", "1,000 次": "1,000", "自定义": "Custom", "读取尝试（含重试，不含附件）；每次续作追加本轮额度，单任务累计最多 5,000 次。": "Attempts include retries, not assets. Resume adds this allowance, up to 5,000 per job.", "包含归档会话": "Include archived chats", "包含已观察到的归档筛选": "Include observed archive filters", "保存可读取的附件": "Save available attachments", "取回受支持的同源资产（其余引用列出缺口）": "Retrieve supported same-origin assets; report other references", "仅读取已发现的入口和受支持的同源资产。续作保留原任务的产品和附件设置。": "Reads reviewed/discovered routes and supported same-origin assets. Resume retains the original job options.", "记录当前页面": "Record visible page", "容量保护：单响应 32 MiB · 每批 64 MiB · 页面观察 8 MiB。达到上限先导出，再按断点续作。": "Limits: 32 MiB per response, 64 MiB per batch, 8 MiB DOM. Export before resuming.", "历史批次与续作": "History & resume", "导出批次": "Export batch", "批次": "Batch", "继续任务": "Resume job", "恢复所选批次断点": "Resume selected batch", "刷新列表": "Refresh list", "刷新批次列表": "Refresh batches", "历史批次不证明当前账号身份；续作前核对工作区。": "Historical batches do not prove the current account. Check workspace before resuming.", "合并多个本地批次": "Combine local batches", "取消合并选择": "Clear selection", "从最近 100 个批次中明确选择最多 40 个。可能含不同工作区；仅合并文件，不合并身份。": "Select up to 40 of the latest 100 batches. Different workspaces may be present; identities remain separate.", "Independent utility · 私有保存 · 仅限授权可读内容": "Independent utility · Local storage · Authorized content only", "导出格式": "Export format", "格式": "Format", "ZIP · 完整采集包（推荐）": "ZIP · Raw + reading views (recommended)", "Markdown · 阅读版": "Markdown · Reading view", "JSONL · AI 记录": "JSONL · AI records", "JSON · 原始采集": "JSON · Raw capture", "收集历史": "Collect history", "读取已观察入口": "Read discovered sources", "下载归档": "Download archive", "导出所选批次": "Download selected batches", "仅当前会话": "Current conversation", "读取当前会话": "Read current conversation", "暂停读取": "Pause reading", "暂停页面采集": "Pause observation", "开始页面采集": "Enable observation", "准备就绪 · 历史覆盖未核验": "Ready · Historical coverage unverified", "尚未观察到响应。可直接收集当前产品的已核对目录；或开启采集后刷新。": "No responses observed yet. Collect the reviewed catalogue for this product, or enable observation and refresh.", "尚未观察到响应。开启采集并刷新，或尝试读取当前会话。": "No responses observed yet. Enable observation and refresh, or try the current conversation.", "已保存页面请求不等于全部历史；导出时检查覆盖报告。": "Saved requests do not establish full history. Check coverage when exporting.", "正在保存本页加载的数据；历史覆盖尚未核验。": "Saving observed responses on this page; historical coverage unverified.", "页面采集尚未开启。可手动读取当前会话，或开启后浏览各产品。": "Observation is off. Read the current conversation or enable observation and visit product pages.", "本标签页采集已开启；刷新以观察初始请求。": "Observation enabled for this tab. Refresh to capture initial requests.", "已暂停页面的新请求采集；主动读取队列需单独暂停。": "New page observations paused. Pause an active read queue separately.", "Duet 当前线程不能由页面地址唯一识别；请使用收集历史。": "Duet thread is not uniquely identified by the page URL. Use Collect history.", "没有已发现的入口；开启页面采集后刷新或打开对应产品。": "No discovered source. Enable observation and refresh, or visit the target product.", "没有已观察到的可读取入口；请核对会话与工作区。": "No observed readable source. Check the conversation and workspace.", "正在按队列读取；每页保存后再推进断点。": "Reading queued sources; each page is saved before advancing.", "读取已停在断点；已保存部分可以导出。": "Reading paused at a checkpoint; saved data can be exported.", "本轮读取已结束；请查看缺口，账号历史完整性仍未核验。": "This round ended. Check gaps; account history remains unverified.", "正在检查所选批次大小…": "Checking selected batch sizes…", "已记录页面观察；DOM 不是原始会话全量。": "Visible page recorded. DOM is not a full conversation export.", "未选择合并批次": "No combined batches selected", "下载：当前批次": "Download: current batch", "准备就绪": "Ready", "正在收集": "Collecting", "已暂停 · 可续作": "Paused · resumable", "达到本轮读取额度": "Round budget reached", "服务限流 · 等待后续作": "Rate limited · wait to resume", "访问失效 · 停止读取": "Access denied · stopped", "读取受阻": "Blocked", "本地保存异常": "Local storage error", "已发现的读取队列结束": "Discovered queue exhausted", "读取结束 · 有缺口": "Finished · gaps remain", "Claude Export · 已暂停": "Claude Export · Paused", "Claude Export · 页面观察中": "Claude Export · Observing", "Claude Export · 观察暂停": "Claude Export · Observation paused", "Claude Export · 读取中": "Claude Export · Reading", "切换语言": "Language", "English / 中文": "English / 中文", "自选多个产品": "Choose multiple products", "识别工作区": "Identify workspace", "本地档案与智能选择": "Local library & smart selection", "筛选档案产品": "Filter archive products", "筛选备份状态": "Filter backup status", "全部产品": "All products", "全部备份状态": "All backup states", "有待备份字节": "Bytes not yet verified", "有未完整响应": "Incomplete responses", "响应字节曾校验": "Response bytes previously verified", "无响应": "No responses", "批次 / 会话 ID / 日期": "Batch / session ID / date", "搜索本地档案": "Search local library", "允许建议未绑定历史（请核对身份）": "Suggest unbound history (review identity)", "允许建议未绑定历史": "Suggest unbound history", "建议响应增量": "Suggest response changes", "建议全部符合项": "Suggest matching batches", "显示更多": "Show more", "旧归档校验与缓存": "Backup verification & cache", "选择旧归档 ZIP": "Choose prior backup ZIP", "清除备份索引": "Clear backup index", "尚未观察工作区，可单独识别；不需要先收集历史。": "No workspace observed. Identify it separately before collection.", "选择已下载的本工具原生 ZIP，核验实际成员和响应哈希；只保存索引，不把历史正文复制回缓存。": "Verify a downloaded native ZIP and its response hashes. Only index metadata is saved, not imported conversation bodies.", "原始缓存暂不自动删除：旧版本标签、断点和资产依赖可能仍引用它。清除索引不会删除任何正文。": "Raw cache is not automatically deleted: older tabs, checkpoints and assets may still depend on it. Clearing the index preserves all content.", "按产品、会话 ID、日期与响应备份状态筛选。选择的是完整批次，不是单个会话；混合批次保留全部来源。自动建议不会猜测不同账号归属。": "Filter by product, session ID, date and response backup status. Selections export whole batches, not individual sessions. Mixed batches retain every source. Suggestions never infer common account identity.", "切换 Dashboard": "Toggle Dashboard", "返回简洁模式": "Compact mode", "总览": "Overview", "档案库": "Library", "诊断": "Diagnostics", "归档总览": "Archive overview", "本地批次": "Local batches", "响应记录": "Responses", "缓存估算": "Estimated cache", "待核验字节记录": "Unverified byte records", "产品分布 · 已观察": "Observed products", "刷新本地索引": "Refresh library", "请求节奏": "Request pacing", "标准 · 1 s": "Standard · 1 s", "稳健 · 2 s": "Gentle · 2 s", "低频 · 5 s": "Low frequency · 5 s", "新任务节奏": "New job pacing", "ZIP 内容": "ZIP contents", "完整包": "Full archive", "轻量原始包": "Raw-only archive", "Markdown 阅读版": "Markdown reading view", "JSONL AI 记录": "JSONL AI records", "独立附件文件": "Standalone asset files", "合并旧 ZIP 归档集合": "Combine prior ZIPs", "选择多个旧 ZIP": "Select prior ZIP files", "核验并打包原件": "Verify & package originals", "读取与覆盖诊断": "Read & coverage diagnostics", "HTTP 状态": "HTTP status", "缺口与问题类型": "Issue categories", "附件处置": "Asset dispositions", "下载无正文诊断 JSON": "Download aggregate diagnostics JSON", "本地索引尚未读取": "Local index not loaded", "响应按接口产品计数；批次标签可能重叠。零条不代表云端没有历史。": "Responses are grouped by endpoint product. Batch labels may overlap; zero does not mean no cloud history.", "不缩短服务端退避。已存在的续作任务保持原节奏。": "Server backoff is never shortened. Existing checkpoints retain their pacing.", "原始响应、覆盖报告和哈希清单始终保留。未选的阅读版不会生成。仅影响 ZIP，不改变云端采集。": "Raw responses, coverage and hashes are always preserved. Unselected views are not generated. ZIP only; collection is unchanged.", "选择 2–8 个本工具原生 ZIP，总计最多 128 MiB。独立核验并原样保存每份文件；不导入浏览器缓存、不联网、不合并身份。": "Choose 2–8 native ZIPs, up to 128 MiB total. Verify each and preserve its exact bytes, without importing, network access or merging identities.", "集合可交给 archive.py 一次性整理为可读及机器可读归档。": "Use archive.py to consolidate the archive set into readable and machine-readable views.", "正在运行时显示本轮任务，否则显示所选批次最近任务。以下是记录数量，不是完整会话数量。": "Shows the active job, or the latest job of the selected batch. Counts are records, not complete conversations.", "诊断包不含聊天正文、URL、账号 ID、文件名和原始错误文本；可在分享前自行复核。": "No message bodies, URLs, account IDs, filenames or raw error text. Review before sharing."});
   const LANGUAGE_KEY='claude-export-suite.language.v1';
   function getLanguage(){
     try{const saved=window.localStorage?.getItem(LANGUAGE_KEY)||window.sessionStorage?.getItem(LANGUAGE_KEY);
@@ -204,6 +206,86 @@
   let budgetButtons = [], selectedRunHint, historicalDetails, advancedDetails, formatSelect, batchList, batchCount, discoveryHint;
   const combinedRuns=new Set();
   const RECEIPT_KEY='claude-export-suite.verified-backups.v1';
+  const PREF_KEY='claude-export-suite.preferences.v1';
+  let prefs=Dashboard.preferences(null),dashboardMode=false,dashboardPage='overview',dash=null,dashCatalogueTime=null,packPhase='',portfolioBusy=false;
+  let dashCacheRows=null,dashCacheKey='',dashModel=null,catalogGeneration=0;
+  function readPreferences(){try{return Dashboard.preferences(JSON.parse(window.localStorage?.getItem(PREF_KEY)||'null'));}catch(_){return Dashboard.preferences(null);}}
+  function savePreferences(next){
+    prefs=Dashboard.preferences(next);
+    try{window.localStorage?.setItem(PREF_KEY,JSON.stringify(prefs));}catch(_){/* current tab settings remain usable */}
+    renderStatus();
+  }
+  function selectedRuns(){return combinedRuns.size?[...combinedRuns]:[runSelect?.value||state.runId];}
+  function dashboardJob(){
+    if(state.jobRunning||state.preparing)return state.job;
+    const id=runSelect?.value||state.runId;
+    return id===state.runId?state.job:catalogRunRows.find(r=>r.id===id)?.job||null;
+  }
+  function dashboardModel(){
+    const ids=selectedRuns(),key=JSON.stringify(ids);
+    if(dashCacheRows!==catalogRows||dashCacheKey!==key){dashCacheRows=catalogRows;dashCacheKey=key;dashModel=Dashboard.summarize(catalogRows,ids,state.runId);}
+    return dashModel;
+  }
+  function mib(n){return (n/1048576).toFixed(1)+' MiB';}
+  function downloadDiagnostics(){
+    const report=Dashboard.diagnosticReport(dashboardModel(),dashboardJob(),VERSION);
+    clickDownload(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}),'claude-export-diagnostics-'+VERSION+'.json');
+  }
+  async function packArchiveSet(){
+    if(!dash||portfolioBusy||receiptBusy||state.jobRunning||state.preparing||state.exporting)return;
+    const files=Array.from(dash.portfolioFile.files||[]);
+    portfolioBusy=true;state.lastNotice='正在核验旧 ZIP 集合…';renderStatus();
+    try{
+      const built=await Catalog.archiveSetEntries(files,hashBytes,Core,(done,total)=>{state.lastNotice='核验归档 '+done+'/'+total;renderStatus();});
+      clickDownload(makeZip(built.entries),'claude-archive-set-'+now().replace(/[:.]/g,'-')+'.zip');
+      state.lastNotice='已发起归档集合下载：'+built.manifest.source_count+' 份原包；文件落盘需自行确认。';
+    }catch(e){state.lastNotice='归档集合失败：'+String(e.message||e);}
+    finally{portfolioBusy=false;renderStatus();}
+  }
+  function setDashboard(mode,page=dashboardPage){
+    dashboardMode=!!mode;dashboardPage=['overview','library','settings','diagnostics'].includes(page)?page:'overview';
+    if(!dash)return;
+    dash.details.setAttribute('data-mode',dashboardMode?'dashboard':'compact');
+    dash.nav.hidden=!dashboardMode;
+    dash.overviewWrap.hidden=dashboardMode&&dashboardPage!=='overview';
+    dash.overview.hidden=!dashboardMode;
+    dash.history.hidden=dashboardMode&&dashboardPage!=='library';
+    dash.settings.hidden=dashboardMode&&dashboardPage!=='settings';
+    dash.diagnostics.hidden=!dashboardMode||dashboardPage!=='diagnostics';
+    dash.statusMirror.hidden=!dashboardMode||dashboardPage==='overview';
+    dash.toggle.setAttribute('aria-pressed',String(dashboardMode));localText(dash.toggle,dashboardMode?'返回简洁模式':'Dashboard');
+    for(const [key,b] of dash.tabs)b.setAttribute('aria-pressed',String(key===dashboardPage));
+    if(dashboardMode&&dashboardPage==='library'){historicalDetails.open=true;dash.combine.open=true;}
+    if(dashboardMode&&dashboardPage==='settings')advancedDetails.open=true;
+    if(dashboardMode&&!state.jobRunning&&!state.exporting&&!state.preparing&&!receiptBusy&&!portfolioBusy)refreshRunOptions().catch(()=>{});
+    dash.place?.();renderStatus();
+  }
+  function renderDashboard(busy){
+    if(!dash)return;
+    dash.delay.disabled=busy;dash.delay.value=String(prefs.delayMs);
+    for(const [key,n] of dash.zipChecks){n.disabled=busy;n.checked=prefs[key];}
+    dash.portfolioFile.disabled=busy;dash.packSet.disabled=busy;
+    dash.refresh.disabled=busy;
+    dash.diagDownload.disabled=state.exporting||portfolioBusy;
+    if(!dashboardMode){if(readButton)readButton.hidden=false;if(currentButton)currentButton.hidden=false;return;}
+    const model=dashboardModel(),j=Dashboard.jobSummary(dashboardJob());
+    const t=model.totals;
+    for(const [key,val] of Object.entries({batches:t.batches,responses:t.responses,bytes:mib(t.bytes),unverified:t.unverified}))putText(dash.values.get(key),String(val));
+    putText(dash.updated,dashCatalogueTime?'本地索引快照 · '+new Date(dashCatalogueTime).toLocaleTimeString():'本地索引尚未读取');
+    putText(dash.selection,'已选 '+model.selected.batches+' 批次 · '+mib(model.selected.estimated_bytes)+' · '+model.selected.dependency_runs+' 个历史依赖批次'+(model.selected.missing_dependency_markers||model.selected.missing_selections?' · 有缺失引用':''));
+    for(const p of model.products){
+      const cell=dash.productValues.get(p.key);
+      if(cell)putText(cell,p.responses+' / '+mib(p.bytes)+' · '+p.batches+' 批次'+(p.incomplete?' · '+p.incomplete+' 未完整':''));
+    }
+    putText(dash.jobSummary,(STATUS_LABELS[j.status]||j.status)+' · '+j.attempts+' 次读取 · '+j.accepted+' 项接纳 · '+j.queued+' 待处理');
+    const http=j.http.map(x=>x.key+': '+x.count).join(' · '),issues=j.issues.slice(0,12).map(x=>x.key+' × '+x.count).join('\n');
+    putText(dash.http,http||'—');putText(dash.issues,issues||'—');
+    putText(dash.assets,j.assets.map(x=>x.key+' × '+x.count).join('\n')||'—');
+    putText(dash.statusMirror,packPhase||state.lastNotice);
+    if(dash.details.getAttribute('data-mode')==='dashboard'&&dashboardPage!=='overview'){readButton.hidden=true;currentButton.hidden=true;}
+    else{readButton.hidden=false;currentButton.hidden=false;}
+  }
+
   const workspaceEvidence=new Map();
   let timingInfo;let catalogRows=[],catalogRunRows=[],batchProduct,batchState,batchSearch,batchMore,unboundInput,receiptInfo,receiptFile,clearReceiptsButton,suggestButton,selectFilteredButton,cacheInfo,customProducts,workspaceInfo,identifyButton,productChecks=new Map(),catalogLimit=100,receiptBusy=false,clearArmed=false;
   let memoryReceipts=[],receiptSerialized=null;
@@ -237,7 +319,7 @@
     }catch(_){/* Workspace hints never change capture validity. */}
   }
   async function identifyWorkspace(){
-    if(state.jobRunning||state.preparing||state.exporting||authPage())return;
+    if(state.jobRunning||state.preparing||state.exporting||portfolioBusy||receiptBusy||authPage())return;
     state.preparing=true;state.lastNotice='正在识别工作区（仅目录读取）…';renderStatus();
     try{
       const result=await controlledRead(Core.ORIGIN+'/api/organizations');
@@ -275,7 +357,7 @@
     return Catalog.filterRows(catalogRows,{product:batchProduct?.value||'all',query:batchSearch?.value||'',status:batchState?.value||'all'});
   }
   async function verifyBackupFile(file){
-    if(!file||receiptBusy||state.jobRunning||state.exporting||state.preparing)return;
+    if(!file||receiptBusy||portfolioBusy||state.jobRunning||state.exporting||state.preparing)return;
     if(file.size>Catalog.MAX_BACKUP_BYTES){state.lastNotice='旧 ZIP 超过浏览器校验上限；请使用离线 archive.py --verify。';renderStatus();return;}
     receiptBusy=true;state.lastNotice='正在校验所选旧 ZIP（不导入正文）…';renderStatus();
     try{
@@ -287,10 +369,10 @@
     finally{receiptBusy=false;if(receiptFile)receiptFile.value='';renderStatus();}
   }
   async function applySuggestion(changedOnly){
-    if(state.jobRunning||state.exporting||state.preparing||receiptBusy)return;
+    if(state.jobRunning||state.exporting||state.preparing||receiptBusy||portfolioBusy)return;
     const scope=orgSelect.value||null,includeUnbound=!!unboundInput?.checked;
-    state.preparing=true;state.lastNotice='正在刷新本地档案索引…';renderStatus();
-    try{const fresh=await readLocalCatalogue();catalogRows=fresh.rows;catalogRunRows=fresh.runs;}
+    ++catalogGeneration;state.preparing=true;state.lastNotice='正在刷新本地档案索引…';renderStatus();
+    try{const fresh=await readLocalCatalogue();catalogRows=fresh.rows;catalogRunRows=fresh.runs;dashCatalogueTime=now();}
     catch(error){state.lastNotice='建议未生成：'+String(error.message||error);state.preparing=false;renderStatus();return;}
     state.preparing=false;
     const result=Catalog.suggest(filteredCatalogue(),{currentRun:state.runId,scope,includeUnbound,changedOnly});
@@ -300,7 +382,7 @@
     refreshBatchList(catalogRows);renderStatus();
   }
   function clearBackupIndex(){
-    if(state.jobRunning||state.exporting||receiptBusy)return;
+    if(state.jobRunning||state.exporting||receiptBusy||portfolioBusy)return;
     if(!clearArmed){clearArmed=true;state.lastNotice='再次点击清除备份索引才会执行；不会删除原始响应、任务、附件或已下载文件。';renderStatus();return;}
     try{saveReceipts([]);clearArmed=false;state.lastNotice='已清除辅助备份索引；原始数据保留。';refreshRunOptions().catch(()=>{});}
     catch(e){state.lastNotice='索引清除失败：'+String(e.message||e);}
@@ -597,7 +679,7 @@
   }
 
   async function startReading(currentOnly) {
-    if(state.jobRunning||state.preparing||state.exporting||authPage())return;
+    if(state.jobRunning||state.preparing||state.exporting||portfolioBusy||receiptBusy||authPage())return;
     let budget;
     try{budget=requestedBudget();}catch(error){state.lastNotice=String(error.message||error);renderStatus();return;}
     state.preparing=true;state.lastNotice='正在准备读取范围…';renderStatus();
@@ -621,7 +703,7 @@
         }
         throw new Error(currentOnly?'没有已观察到的可读取入口；请核对会话与工作区。':'没有已发现的入口；开启页面采集后刷新或打开对应产品。');
       }
-      const job=Core.createJob(seeds,{ id:uid(),scope:state.selectedOrg,maxPages:budget,downloadAssets:assetsInput.checked,followDetails:true,products });
+      const job=Core.createJob(seeds,{ id:uid(),scope:state.selectedOrg,maxPages:budget,delayMs:prefs.delayMs,downloadAssets:assetsInput.checked,followDetails:true,products });
       if(missing.length){job.issues.push({code:'selected_product_source_missing',message:'所选产品尚无已识别入口：'+missing.join(', '),severity:'partial'});job.coverage='partial';}
       job.local_run_id=state.runId;state.preparing=false;await executeJob(job);
     }catch(error){state.lastNotice=String(error.message||error);renderStatus();}
@@ -629,7 +711,7 @@
   }
 
   async function resumeReading() {
-    if(state.jobRunning||state.preparing||state.exporting||authPage())return;
+    if(state.jobRunning||state.preparing||state.exporting||portfolioBusy||receiptBusy||authPage())return;
     let allowance;
     try{allowance=requestedBudget();}catch(error){state.lastNotice=String(error.message||error);renderStatus();return;}
     state.preparing=true;state.lastNotice='正在检查续作断点…';renderStatus();
@@ -1009,12 +1091,13 @@
   }
 
   async function refreshRunOptions() {
+    const generation=++catalogGeneration;
     let runs,rows;
     try{const result=await readLocalCatalogue();runs=result.runs;rows=result.rows;}
     catch(error){runs=await listRuns();rows=[];state.lastNotice=String(error.message||error)+'；手动单批次仍可用。';}
-    if(!runSelect)return;
+    if(!runSelect||generation!==catalogGeneration)return;
     const selected=runSelect.value||state.runId;
-    catalogRunRows=runs;catalogRows=rows;
+    catalogRunRows=runs;catalogRows=rows;dashCatalogueTime=now();
     runSelect.replaceChildren();
     for(const run of runs.sort((a,b)=>String(b.started_at||'').localeCompare(String(a.started_at||'')))){
       const option=document.createElement('option');option.value=run.id;
@@ -1060,12 +1143,12 @@
   }
 
   async function exportArchive() {
-    if(state.exporting||state.preparing||receiptBusy||authPage())return;
+    if(state.exporting||state.preparing||receiptBusy||portfolioBusy||authPage())return;
     const packStarted=Date.now();
     const format = formatSelect?.value || 'zip';
-    const runIds=combinedRuns.size?[...combinedRuns]:[runSelect&&runSelect.value||state.runId];
+    const runIds=selectedRuns(),exportPrefs={...prefs};
     const runId=runIds[0],multi=runIds.length>1, selected=new Set(runIds);
-    state.exporting = true; state.lastNotice = '正在检查所选批次大小…'; renderStatus();
+    state.exporting=true;packPhase='正在读取本地归档快照…';state.lastNotice=packPhase;renderStatus();
     try {
       if (selected.has(state.runId) && state.recording) await saveDom(false);
       const snapshotAt = now(), saved = await snapshotDatabase(runIds), byCapture = new Map();
@@ -1073,7 +1156,7 @@
         if (!byCapture.has(chunk.capture_id)) byCapture.set(chunk.capture_id, []);
         byCapture.get(chunk.capture_id).push(chunk);
       }
-      const captures=[], bodyMap=new Map(), integrityIssues=[];
+      const captures=[], bodyMap=new Map(), integrityIssues=[];packPhase='正在校验响应字节…';state.lastNotice=packPhase;renderStatus();
       for (const meta of [...saved.captures].sort((a,b)=>String(a.started_at||'').localeCompare(String(b.started_at||''))||String(a.id).localeCompare(String(b.id)))) {
         const chunks = (byCapture.get(meta.id) || []).sort((a,b)=>a.sequence-b.sequence);
         const bytes = concatBytes(chunks.map(c=>c.bytes)), digest=await hashBytes(bytes);
@@ -1086,6 +1169,7 @@
         captures.push({...meta,complete:meta.complete&&!mismatch,bytes:bytes.length,body_base64:base64(bytes),
           export_sha256:digest,integrity,...(mismatch?{error:'snapshot_chunk_or_digest_mismatch'}:{})});
         bodyMap.set(meta.id,bytes);
+        if(captures.length%16===0){packPhase='正在校验响应 '+captures.length+'/'+saved.captures.length;state.lastNotice=packPhase;renderStatus();await new Promise(r=>setTimeout(r,0));}
       }
       const issues = [...new Map([...saved.issues, ...state.issues.filter(i => selected.has(i.run_id))].map(i => [i.id || JSON.stringify(i), i])).values()];
       issues.push(...integrityIssues);
@@ -1123,8 +1207,9 @@
       let viewOmissions=0;
       if(format==='json')clickDownload(new Blob([JSON.stringify(bundle)],{type:'application/json'}),filename+'.json');
       else {
-        const view=Views.buildViews(bundle,bodyMap,{maxAssetBytes:format==='zip'?Views.MAX_ASSET_VIEW_BYTES:0});
-        const guidance='Claude Export Suite / private archive\n\nStart with readable/transcript.md (human) or records.jsonl (AI). Read view-coverage.json for omissions. capture.json holds original observed response bytes in Base64 and is authoritative. assets/ contains only validated local asset bytes; asset-index.json maps names and dispositions. Files can contain private or hostile content; do not execute or upload them automatically. No account-wide completeness claim.\n\nFor deeper typed projections or multiple batches: python archive.py batch1.zip batch2.zip --output archive.zip\n';
+        packPhase='正在生成阅读视图与附件索引…';state.lastNotice=packPhase;renderStatus();
+        const view=Views.buildViews(bundle,bodyMap,{markdown:format==='md'||(format==='zip'&&exportPrefs.markdown),jsonl:format==='jsonl'||(format==='zip'&&exportPrefs.jsonl),directAssets:format==='zip'&&exportPrefs.directAssets,maxAssetBytes:format==='zip'&&exportPrefs.directAssets?Views.MAX_ASSET_VIEW_BYTES:0});
+        const guidance='Claude Export Suite / private archive\n\nStart with readable/transcript.md (human) or records.jsonl (AI) when selected. Read view-coverage.json for requested formats and omissions. capture.json holds original observed response bytes in Base64 and is authoritative. assets/ contains only validated local asset bytes; asset-index.json maps names and dispositions. Files can contain private or hostile content; do not execute or upload them automatically. No account-wide completeness claim.\n\nFor deeper typed projections or multiple batches: python archive.py batch1.zip batch2.zip --output archive.zip\n';
         if(format==='md')clickDownload(new Blob([view.markdown],{type:'text/markdown;charset=utf-8'}),filename+'.md');
         else if(format==='jsonl')clickDownload(new Blob([view.jsonl],{type:'application/x-ndjson;charset=utf-8'}),filename+'.jsonl');
         else {
@@ -1132,21 +1217,22 @@
             {name:'capture.json',data:JSON.stringify(bundle)},
             {name:'coverage.json',data:JSON.stringify(coverage,null,2)},
             {name:'README.txt',data:guidance},
-            {name:'readable/transcript.md',data:view.markdown},
-            {name:'records.jsonl',data:view.jsonl},
+            ...(exportPrefs.markdown?[{name:'readable/transcript.md',data:view.markdown}]:[]),
+            ...(exportPrefs.jsonl?[{name:'records.jsonl',data:view.jsonl}]:[]),
             {name:'view-coverage.json',data:JSON.stringify(view.coverage,null,2)},
             {name:'asset-index.json',data:JSON.stringify(view.assets,null,2)},...view.entries
           ];
+          packPhase='正在校验 ZIP 成员并封包…';state.lastNotice=packPhase;renderStatus();
           const sums=[];
-          for(const e of entries)sums.push(await hashBytes(e.data instanceof Uint8Array?e.data:encoder.encode(e.data))+'  '+e.name);
-          entries.push({name:'SHA256SUMS',data:sums.join('\n')+'\n'});
+          for(const e of entries){if(!(e.data instanceof Uint8Array))e.data=encoder.encode(e.data);sums.push(await hashBytes(e.data)+'  '+e.name);}
+          entries.push({name:'SHA256SUMS',data:encoder.encode(sums.join('\n')+'\n')});
           clickDownload(makeZip(entries),filename+'.zip');
         }
         viewOmissions=view.coverage.omitted_records;
       }
       state.lastNotice = '已发起 '+format.toUpperCase()+' 下载：'+captures.length+' 个请求，'+partial+' 个未完整保存。打包 '+((Date.now()-packStarted)/1000).toFixed(1)+' 秒；文件落盘需自行确认。'+(viewOmissions?'阅读视图遗漏 '+viewOmissions+' 项；查看原始响应。':'')+(format==='md'||format==='jsonl'?'阅读视图非原始备份；建议同时保存 ZIP。':'历史完整性尚未核验。');
     } catch (error) { state.lastNotice = '导出失败：' + String(error && error.message || error); }
-    finally { state.exporting = false; renderStatus(); }
+    finally { state.exporting=false;packPhase='';renderStatus(); }
   }
 
   const PRODUCT_LABELS = { legacy_chat:'Chat',cloud_sessions:'Cloud sessions / Code',duet:'Duet',projects:'Projects',artifacts:'Artifacts / Design',scheduled:'Scheduled',unknown:'未分类' };
@@ -1179,9 +1265,9 @@
     }
     putText(captureSwitch, state.recording ? '暂停页面采集' : '开始页面采集');
     captureSwitch.setAttribute('aria-label',ui(state.recording?'暂停页面采集':'开始页面采集'));
-    const busy=state.jobRunning||state.preparing||state.exporting||receiptBusy;
+    const busy=state.jobRunning||state.preparing||state.exporting||receiptBusy||portfolioBusy;
     captureSwitch.disabled=state.storageFailed;
-    exportButton.disabled=state.exporting||state.preparing||receiptBusy;
+    exportButton.disabled=state.exporting||state.preparing||receiptBusy||portfolioBusy;
     if(identifyButton)identifyButton.disabled=busy||state.storageFailed;
     if(workspaceInfo)putText(workspaceInfo,workspaceEvidence.size?'当前页面已观察 '+workspaceEvidence.size+' 个工作区证据；历史批次不证明登录身份。':'尚未观察工作区，可单独识别；不需要先收集历史。');
     if(customProducts)customProducts.hidden=productSelect.value!=='custom';
@@ -1192,7 +1278,7 @@
       const m=state.metrics,elapsed=((m.finished||Date.now())-m.started)/1000;
       putText(timingInfo,'耗时 '+elapsed.toFixed(1)+' s · 读取/保存 '+(m.read/1000).toFixed(1)+' s · 等待 '+(m.wait/1000).toFixed(1)+' s');
     }
-    if(formatSelect)formatSelect.disabled=state.exporting;
+    if(formatSelect)formatSelect.disabled=state.exporting||portfolioBusy;
     if (runSelect) {
       runSelect.disabled=busy;
       const history = runSelect.value && runSelect.value !== state.runId;
@@ -1219,6 +1305,7 @@
         jobStatus.setAttribute('data-state','ready');
       }
     }
+    renderDashboard(busy);
   }
 
   function mount() {
@@ -1250,13 +1337,35 @@
       input.type='checkbox';input.checked=true;localAria(input,accessibleName);label.append(span,input);parent.appendChild(label);return input;
     }
     const details=el('details','shell');titleBox=el('summary');details.appendChild(titleBox);
-    const body=el('div','body'),section=el('section');
+    const body=el('div','body'),section=el('section');prefs=readPreferences();
+    const quick=el('div','quick-pane'),overviewWrap=el('div','overview-grid'),overview=el('div','dashboard-overview'),settingsPane=el('div','dashboard-settings'),historyPane=el('div','dashboard-library'),diagnostics=el('div','dashboard-diagnostics');
     const eyebrow=el('p','eyebrow','Your conversations, together');
     const intro=el('p','intro','把你的 Claude 历史带走。');
     const description=el('p','description','Chat、Code、Duet、项目、作品与计划。私有归档，不上传。');
     countBox=el('p','stats');
-    const top=el('div','locale-row');top.append(eyebrow,button('English / 中文',()=>changeLanguage(root),'quiet','切换语言'));
-    section.append(top,intro,description,countBox);
+    const toggle=button('Dashboard',()=>setDashboard(!dashboardMode),'quiet','切换 Dashboard');
+    const top=el('div','locale-row');top.append(eyebrow,button('English / 中文',()=>changeLanguage(root),'quiet','切换语言'),toggle);
+    const nav=el('nav','dashboard-nav');nav.setAttribute('role','group');nav.setAttribute('aria-label','Dashboard');
+    const tabs=new Map();
+    for(const [key,label] of [['overview','总览'],['library','档案库'],['settings','高级设置'],['diagnostics','诊断']]){
+      const b=button(label,()=>setDashboard(true,key),'','Dashboard '+key);tabs.set(key,b);nav.appendChild(b);
+    }
+    nav.hidden=true;overview.hidden=true;diagnostics.hidden=true;
+    quick.append(intro,description,countBox);overviewWrap.append(quick,overview);section.append(top,nav,overviewWrap);
+    const values=new Map(),kpis=el('div','dashboard-kpis');
+    overview.append(el('p','eyebrow','LOCAL LIBRARY'),el('p','dashboard-heading','归档总览'));
+    for(const [key,label] of [['batches','本地批次'],['responses','响应记录'],['bytes','缓存估算'],['unverified','待核验字节记录']]){
+      const box=el('div','dashboard-stat'),val=el('p','dashboard-value','—');values.set(key,val);box.append(el('small',null,label),val);kpis.appendChild(box);
+    }
+    const updated=el('p','description'),selection=el('p','dashboard-selection'),productValues=new Map(),productRows=el('div','dashboard-products');
+    for(const [key,label] of Object.entries(PRODUCT_LABELS)){
+      if(key==='unknown')continue;
+      const row=el('div','dashboard-product'),value=el('small',null,'—');
+      productValues.set(key,value);row.append(el('span',null,label),value);productRows.appendChild(row);
+    }
+    const refreshDash=button('刷新本地索引',()=>refreshRunOptions().catch(e=>{state.lastNotice=String(e.message||e);renderStatus();}),'quiet');
+    const refreshLine=el('nav','actions');refreshLine.append(refreshDash);
+    overview.append(kpis,updated,selection,el('p','dashboard-subheading','产品分布 · 已观察'),productRows,el('small',null,'响应按接口产品计数；批次标签可能重叠。零条不代表云端没有历史。'),refreshLine);
 
     const fields=el('div','fields');
     productSelect=el('select');localAria(productSelect,'产品范围');
@@ -1278,7 +1387,7 @@
     workspaceInfo=el('small','workspace-info');
     identifyButton=button('识别工作区',identifyWorkspace,'quiet');
     const orgTools=el('nav','actions workspace-actions');orgTools.append(identifyButton);
-    section.append(fields,customProducts,workspaceInfo,orgTools,discoveryHint);
+    quick.append(fields,customProducts,workspaceInfo,orgTools,discoveryHint);
     productSelect.addEventListener('change',renderStatus);
     const card=el('div','job-card');jobStatus=el('p','job');statusBox=el('p','notice');statusBox.setAttribute('role','status');
     captureSwitch=button('',()=>{
@@ -1288,7 +1397,7 @@
       renderStatus();
     },'quiet');
     const observeActions=el('nav','actions observe-actions');observeActions.append(captureSwitch);
-    timingInfo=el('small','timing-info');card.append(jobStatus,statusBox,timingInfo,observeActions);section.appendChild(card);
+    timingInfo=el('small','timing-info');card.append(jobStatus,statusBox,timingInfo,observeActions);quick.appendChild(card);
 
     let advanced;
     [advancedDetails,advanced]=disclosure('高级设置');
@@ -1312,7 +1421,19 @@
     const dom=button('记录当前页面',()=>saveDom(true).then(result=>{if(result.saved)state.lastNotice='已记录页面观察；DOM 不是原始会话全量。';renderStatus();}));
     extra.append(dom);advanced.appendChild(extra);
     advanced.appendChild(el('small',null,'容量保护：单响应 32 MiB · 每批 64 MiB · 页面观察 8 MiB。达到上限先导出，再按断点续作。'));
-    section.appendChild(advancedDetails);
+    const delay=el('select');localAria(delay,'请求节奏');
+    for(const [v,l] of [['1000','标准 · 1 s'],['2000','稳健 · 2 s'],['5000','低频 · 5 s']])option(delay,v,l);
+    delay.value=String(prefs.delayMs);delay.addEventListener('change',()=>savePreferences({...prefs,delayMs:Number(delay.value)}));
+    const pace=el('div','fields');field(pace,'请求节奏',delay,'ces-delay');
+    advanced.append(el('p','dashboard-subheading','新任务节奏'),pace,el('small',null,'不缩短服务端退避。已存在的续作任务保持原节奏。'));
+    const zipChecks=new Map(),zipFields=el('div','zip-options');
+    for(const [key,label] of [['markdown','Markdown 阅读版'],['jsonl','JSONL AI 记录'],['directAssets','独立附件文件']]){
+      const n=check(zipFields,label,'ZIP '+key);n.checked=prefs[key];n.addEventListener('change',()=>savePreferences({...prefs,[key]:n.checked}));zipChecks.set(key,n);
+    }
+    const profiles=el('nav','actions');
+    profiles.append(button('完整包',()=>savePreferences({...prefs,markdown:true,jsonl:true,directAssets:true})),button('轻量原始包',()=>savePreferences({...prefs,markdown:false,jsonl:false,directAssets:false})));
+    advanced.append(el('p','dashboard-subheading','ZIP 内容'),profiles,zipFields,el('small',null,'原始响应、覆盖报告和哈希清单始终保留。未选的阅读版不会生成。仅影响 ZIP，不改变云端采集。'));
+    settingsPane.appendChild(advancedDetails);section.appendChild(settingsPane);
 
     let history;
     [historicalDetails,history]=disclosure('历史批次与续作');
@@ -1346,7 +1467,18 @@
     backup.append(receiptInfo,el('small',null,'选择已下载的本工具原生 ZIP，核验实际成员和响应哈希；只保存索引，不把历史正文复制回缓存。'),receiptFile,cacheInfo,clearReceiptsButton,el('small',null,'原始缓存暂不自动删除：旧版本标签、断点和资产依赖可能仍引用它。清除索引不会删除任何正文。'));
     combine.append(el('small',null,'按产品、会话 ID、日期与响应备份状态筛选。选择的是完整批次，不是单个会话；混合批次保留全部来源。自动建议不会猜测不同账号归属。'),filters,smart,batchCount,batchList,batchMore,clear,backupDetails);
     history.appendChild(combineDetails);
-    section.append(historicalDetails,el('p','fine','Independent utility · 私有保存 · 仅限授权可读内容'));
+    historyPane.appendChild(historicalDetails);
+    const [portfolioDetails,portfolio]=disclosure('合并旧 ZIP 归档集合');
+    const portfolioFile=el('input');portfolioFile.type='file';portfolioFile.multiple=true;portfolioFile.accept='.zip,application/zip';localAria(portfolioFile,'选择多个旧 ZIP');
+    const packSet=button('核验并打包原件',packArchiveSet,'primary');
+    const setActions=el('nav','actions');setActions.append(packSet);
+    portfolio.append(el('small',null,'选择 2–8 个本工具原生 ZIP，总计最多 128 MiB。独立核验并原样保存每份文件；不导入浏览器缓存、不联网、不合并身份。'),portfolioFile,setActions,el('small',null,'集合可交给 archive.py 一次性整理为可读及机器可读归档。'));
+    historyPane.appendChild(portfolioDetails);section.appendChild(historyPane);
+    const diagHeading=el('p','dashboard-heading','读取与覆盖诊断'),diagJob=el('p','dashboard-selection'),http=el('p','diagnostic-lines'),issues=el('p','diagnostic-lines'),assetDiag=el('p','diagnostic-lines');
+    const diagDownload=button('下载无正文诊断 JSON',downloadDiagnostics,'');
+    const diagActions=el('nav','actions');diagActions.append(diagDownload);
+    diagnostics.append(diagHeading,el('small',null,'正在运行时显示本轮任务，否则显示所选批次最近任务。以下是记录数量，不是完整会话数量。'),diagJob,el('p','dashboard-subheading','HTTP 状态'),http,el('p','dashboard-subheading','缺口与问题类型'),issues,el('p','dashboard-subheading','附件处置'),assetDiag,diagActions,el('small',null,'诊断包不含聊天正文、URL、账号 ID、文件名和原始错误文本；可在分享前自行复核。'));
+    section.append(diagnostics,el('p','fine','Independent utility · 私有保存 · 仅限授权可读内容'));
 
     const footer=el('footer'),actions=el('nav','actions main-actions'),secondary=el('nav','actions secondary-actions');
     selectedRunHint=el('p','footer-hint');
@@ -1361,7 +1493,10 @@
     currentButton=button('仅当前会话',()=>startReading(true),'quiet','读取当前会话');
     pauseButton=button('暂停读取',()=>state.jobController?.abort());
     actions.append(readButton,exportButton);secondary.append(currentButton,pauseButton);
-    footer.append(selectedRunHint,formatRow,actions,secondary);
+    const statusMirror=el('p','dashboard-footer-status');statusMirror.hidden=true;
+    footer.append(statusMirror,selectedRunHint,formatRow,actions,secondary);
+    dash={details,nav,tabs,toggle,overviewWrap,overview,history:historyPane,settings:settingsPane,diagnostics,combine:combineDetails,values,updated,selection,productValues,refresh:refreshDash,jobSummary:diagJob,http,issues,assets:assetDiag,statusMirror,delay,zipChecks,portfolioFile,packSet,diagDownload};
+    details.setAttribute('data-mode','compact');
     body.append(section,footer);details.appendChild(body);root.appendChild(details);document.body.appendChild(panel);renderStatus();
     if(typeof panel.getBoundingClientRect==='function'){
       let right=16,bottom=16,drag=null,suppressClick=false;
@@ -1393,7 +1528,7 @@
       titleBox.addEventListener('pointerup',stopDrag);titleBox.addEventListener('pointercancel',stopDrag);
       titleBox.addEventListener('click',e=>{if(suppressClick){e.preventDefault();e.stopPropagation();suppressClick=false;}},true);
       titleBox.addEventListener('contextmenu',e=>{e.preventDefault();right=16;bottom=16;place();remember();});
-      details.addEventListener('toggle',place);window.addEventListener('resize',place);place();
+      dash.place=place;details.addEventListener('toggle',place);window.addEventListener('resize',place);place();
     }
     refreshRunOptions().then(()=>runCaptures(state.runId)).then(rows=>{refreshOrganizations(rows);return saveDom(false);}).catch(()=>{});
     window.addEventListener?.('storage',event=>{if(event.key===RECEIPT_KEY&&!state.jobRunning&&!state.exporting&&!state.preparing)refreshRunOptions().catch(()=>{});});

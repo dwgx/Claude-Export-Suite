@@ -4,7 +4,9 @@
 
 将你在 Claude 网页中可访问的 Chat、云端 Code、Duet、项目、作品和计划集中为本地可校验归档。
 
-**v0.7.0 · 发布候选预览 · 未公开发行**
+**v0.8.0 · 公开预览版 · MIT**
+
+[版本下载](https://github.com/dwgx/Claude-Export-Suite/releases) · [GitHub 源码](https://github.com/dwgx/Claude-Export-Suite)
 
 ## 三步开始
 
@@ -25,6 +27,8 @@
 
 各产品的真实账号完整性尚未证明。不要将成功下载、合成测试通过或 ZIP 哈希通过理解为账号历史全量。访问失效、未知接口、外源附件与被删除记录属于显式边界。
 
+浮窗内 Dashboard 提供总览、档案库、高级设置、诊断四页；支持轻量原始 ZIP、自选派生格式、请求节奏及多份原生 ZIP 的独立校验与原件集合打包。详见中文使用指南。
+
 ## 大型历史与续打包
 
 选择本地批次合并，或分批保存 ZIP 后在本地执行：
@@ -40,13 +44,13 @@ Python 3.12+，不安装依赖，不联网。带有 SHA256SUMS 的输入在合�
 ## 开发
 
     python -B tools/build.py
-    node --test tests/test_core.cjs tests/test_collector.cjs tests/test_views.cjs
+    node --test tests/test_core.cjs tests/test_collector.cjs tests/test_views.cjs tests/test_catalog.cjs tests/test_dashboard.cjs
     python -B -m unittest discover -s tests -p "test*archive.py"
     python -B tools/check_release.py --source
     python -B tools/build_site.py
     python -B tools/package_release.py
 
-发布前另核对暂存区、真实账号样本、隐私与署名。所有发布动作需要明确授权；当前 Pages 仅在本机构建。
+每次发布前检查暂存区、隐私、测试与覆盖范围。公开预览不代表所有产品的真实账号全量验收；正式稳定版仍需要独立验收。Pages 由维护者手动触发审核后的构建。
 
 ## 许可与隐私
 

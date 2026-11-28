@@ -32,3 +32,10 @@ jobs[] 保存队列、分页回执和待续作记录；assets[] 独立保存源�
 ## v0.7 本地备份索引
 
 原始 capture v1 保持兼容。本地凭证 v2 记录归档 SHA-256、校验时间、批次/响应/正文字节签名，以及可选的明确工作区等价摘要。等价摘要包含明确组织、规范 URL、请求方法和状态、长度及正文 SHA；不存储明文 URL 或消息。索引不是数字签名，不证明当前登录身份、磁盘文件仍存在、云端完整性或删除权限。仅用于响应增量建议。
+
+
+## v0.8 归档集合与诊断
+
+archive-set.json 的 format 为 claude-export-suite-archive-set，version 为 1。包含有序 source_count 与 sources（生成路径、长度、SHA-256 和校验计数），另有 README.txt、逐字节保留的 sources/source-NNN.zip 及 SHA256SUMS。支持 2–8 份原生 ZIP，总计 128 MiB；不嵌套集合、不合并身份、不执行文件。离线读取器核验外层、每份内层与正文导出哈希，按独立来源编号整理。哈希不是来源认证。
+
+阅读视图 coverage.requested 分别标识 Markdown、JSONL 和独立资产文件是否请求；未请求不等于原文丢失。诊断 v1 仅包含聚合计数与受控类别，不携带原始正文、路径、URL、错误字符串及身份 ID。

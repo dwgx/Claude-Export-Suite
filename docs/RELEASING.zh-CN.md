@@ -1,6 +1,6 @@
-# 中文发布流程（尚未授权公开）
+# 中文发布流程
 
-当前版本为预览候选。Git 本地提交、GitHub 仓库及 Pages 的准备工作和公开部署是不同动作。
+当前版本采用公开预览发布；正式稳定版需另做真实账号验收。Git 本地提交、GitHub 仓库及 Pages 的准备工作和公开部署是不同动作。
 
 ## 本地验收
 
@@ -15,6 +15,6 @@
 
 ## 发布（仅在明确授权后）
 
-GitHub 仓库创建后，先检查远端身份，再推送审核过的提交。将 docs/pages.workflow.example.yml 作为手动发布模板；它不在活跃 workflows 中。选择 Settings → Pages → GitHub Actions，并由维护者手动确认发布。实际 URL 必须以部署返回为准。
+GitHub 仓库创建后，先检查远端身份，再推送审核过的提交。使用 .github/workflows/pages.yml 的手动发布流程；docs/pages.workflow.example.yml 保留为参考。选择 Settings → Pages → GitHub Actions，并由维护者在 main 分支上以 approval=PUBLISH 手动确认发布。实际 URL 必须以部署返回为准。
 
 CI 仅用读权限，Actions 固定为已查证提交 SHA。固定版本不是永久安全保证，需要定期复核上游更新。

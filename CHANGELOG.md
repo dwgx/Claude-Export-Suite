@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0 — floating dashboard preview
+
+- Compact/expanded floating Dashboard, overview, library, advanced settings and aggregate diagnostics.
+- Explicit pacing presets for new jobs, selectable derived ZIP views and raw-only package.
+- Native archive-set packaging: verify each prior ZIP, keep its original bytes, retain independent identities.
+- Reuse encoded ZIP members, native Base64 when available, and phase-specific packaging status.
+- Actual live-account completeness remains unverified.
+
 ## 0.7.0 — local archive manager preview
 
 - Detect current workspace evidence as responses arrive; separate explicit organization-directory lookup.

@@ -51,3 +51,10 @@ Run python archive.py batch.zip --verify to check the exact file member set and 
 The original capture v1 and quick view v1 stay unchanged. Local verified-backup receipt v2 records archive SHA-256, verification time, exact run/capture/body signatures, and optional scoped equivalence SHA-256 values. A scoped equivalence digest covers explicit workspace, canonical URL, HTTP method/status, length and raw body SHA-256. The local index has no message bodies, plaintext URLs or credentials. Legacy receipt v1 is accepted without cross-run equivalence.
 
 The index is a user convenience and is not a signed attestation, file availability check, account-identity proof or deletion authorization. Browser native STORE ZIP verification is bounded and fails closed on unsupported structures, malformed manifests and byte mismatches. A fresh cloud collection remains a separate operation. Raw import/repack is performed offline using verified inputs.
+
+
+## v0.8 archive set and diagnostics
+
+An archive set is a separate envelope: format claude-export-suite-archive-set, version 1, archive-set.json with ordered source_count and sources rows (generated path, byte count, SHA-256 and verified counts), README.txt, exact original sources/source-NNN.zip and SHA256SUMS. Two through eight inputs, up to 128 MiB total. No original identity is merged and no source is executed/extracted by the verifier. The offline importer verifies the outer member set and each nested native capture, including exported raw body digests, and assigns independent source ordinals. Nested sets are not accepted. Transport/member verification does not authenticate origin.
+
+Browser quick-view coverage now includes requested.markdown, requested.jsonl and requested.direct_assets. False means the user did not request that derived output, not that the original response was discarded. Raw capture is unchanged. Aggregate diagnostics (claude-export-suite-diagnostics v1) contains counts, controlled status/issue categories and estimates, never original error strings or content.

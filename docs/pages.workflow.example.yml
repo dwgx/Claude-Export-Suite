@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -B tools/check_release.py --source
-      - run: node --test tests/test_core.cjs tests/test_collector.cjs tests/test_views.cjs tests/test_catalog.cjs
+      - run: node --test tests/test_core.cjs tests/test_collector.cjs tests/test_views.cjs tests/test_catalog.cjs tests/test_dashboard.cjs
       - run: python -B -m unittest discover -s tests -p 'test*archive.py'
       - run: python -B tools/build_site.py
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3

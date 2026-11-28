@@ -1024,16 +1024,18 @@ def verify_archive(path):
         raise ArchiveError("ZIP exceeds verification size limit")
     with zipfile.ZipFile(path) as archive:
         result = verify_zip_members(archive)
+        if "archive-set.json" in archive.namelist():
+            if path.stat().st_size > MAX_SET_BYTES + 4 * 1024 * 1024:
+                raise ArchiveError("Archive-set container exceeds its size limit")
+            result["inner_sources_verified"] = sum(1 for _ in _archive_set_sources(archive))
     return {**result, "account_completeness": "unverified", "origin_authenticated": False}
 
 
-def _load_document(path):
-    """Read JSON, HAR, or a ZIP's unique capture.json without extracting files."""
-    if path.stat().st_size > MAX_CAPTURE_BYTES:
-        raise ArchiveError("Input exceeds the 512 MiB file limit; no partial archive was produced")
-    content = path.read_bytes()
-    source_info = {"filename": path.name, "sha256": _sha(content), "bytes": len(content)}
-    if path.suffix.lower() == ".zip" or content.startswith((b"PK\x03\x04", b"PK\x05\x06")):
+def _load_document_bytes(content, source_info, *, zip_hint=False, require_manifest=False):
+    """Read one original capture, without extracting or interpreting content as instructions."""
+    if len(content) > MAX_CAPTURE_BYTES:
+        raise ArchiveError("Input exceeds the file limit")
+    if zip_hint or content.startswith((b"PK\x03\x04", b"PK\x05\x06")):
         try:
             with zipfile.ZipFile(io.BytesIO(content)) as archive:
                 infos = archive.infolist()
@@ -1060,7 +1062,7 @@ def _load_document(path):
                 if len(candidates) != 1:
                     raise ArchiveError("Input ZIP must contain exactly one capture.json")
                 selected = candidates[0]
-                manifest_check = verify_zip_members(archive, require_manifest=False)
+                manifest_check = verify_zip_members(archive, require_manifest=require_manifest)
                 source_info.update(manifest_check)
                 with archive.open(selected) as member:
                     payload = member.read(MAX_CAPTURE_BYTES + 1)
@@ -1076,6 +1078,119 @@ def _load_document(path):
     if not isinstance(document, dict):
         raise ArchiveError("Input must be a JSON object")
     return document, source_info
+
+
+MAX_SET_BYTES = 128 * 1024 * 1024
+MAX_SET_SOURCES = 8
+
+
+def _verify_native_set_bodies(document):
+    rows = document.get("captures")
+    if not isinstance(rows, list) or len(rows) > 12000:
+        raise ArchiveError("Invalid archive-set capture list")
+    seen = set()
+    total = 0
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", row["id"]) or row["id"] in seen:
+            raise ArchiveError("Duplicate or malformed archive-set capture ID")
+        seen.add(row["id"])
+        length, digest, encoded = row.get("bytes"), row.get("export_sha256"), row.get("body_base64")
+        if type(length) is not int or not 0 <= length <= 32 * 1024 * 1024 or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest) or not isinstance(encoded, str) or len(encoded) != 4 * ((length + 2) // 3):
+            raise ArchiveError("Malformed archive-set raw body metadata")
+        total += length
+        if total > 96 * 1024 * 1024:
+            raise ArchiveError("Archive-set capture source exceeds raw body budget")
+        try:
+            body = base64.b64decode(encoded, validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise ArchiveError("Invalid archive-set body encoding") from exc
+        if len(body) != length or _sha(body) != digest:
+            raise ArchiveError("Archive-set raw body digest mismatch")
+        if row.get("integrity") == "verified_capture_digest" and row.get("sha256") != digest:
+            raise ArchiveError("Archive-set capture digest claim mismatch")
+
+
+def _archive_set_sources(archive):
+    """Validate the outer collection and yield original inner ZIP bytes.
+
+    The set contains native captures, not other sets. It does not assert a
+    common account, merge identities, execute input files, or extract paths.
+    """
+    verify_zip_members(archive, require_manifest=True)
+    names = set(archive.namelist())
+    if "archive-set.json" not in names:
+        raise ArchiveError("Archive-set manifest missing")
+    if archive.getinfo("archive-set.json").file_size > 1024 * 1024:
+        raise ArchiveError("Archive-set manifest too large")
+    try:
+        manifest = json.loads(archive.read("archive-set.json"))
+    except (ValueError, UnicodeError, RecursionError) as exc:
+        raise ArchiveError("Invalid archive-set manifest") from exc
+    if not isinstance(manifest, dict) or manifest.get("format") != "claude-export-suite-archive-set" or manifest.get("version") != 1:
+        raise ArchiveError("Unsupported archive-set format")
+    rows = manifest.get("sources")
+    if not isinstance(rows, list) or not 2 <= len(rows) <= MAX_SET_SOURCES or manifest.get("source_count") != len(rows):
+        raise ArchiveError("Invalid archive-set source count")
+    expected = {"archive-set.json", "README.txt", "SHA256SUMS"}
+    total = 0
+    for i, row in enumerate(rows, 1):
+        name = f"sources/source-{i:03d}.zip"
+        if (not isinstance(row, dict) or row.get("path") != name
+                or type(row.get("bytes")) is not int or not 22 <= row["bytes"] <= MAX_SET_BYTES
+                or not isinstance(row.get("sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", row["sha256"])):
+            raise ArchiveError("Invalid archive-set source metadata")
+        expected.add(name)
+        if name not in names or archive.getinfo(name).file_size != row["bytes"]:
+            raise ArchiveError("Archive-set source length mismatch")
+        total += row["bytes"]
+        if total > MAX_SET_BYTES:
+            raise ArchiveError("Archive-set source budget exceeded")
+    if names != expected:
+        raise ArchiveError("Archive-set member set mismatch")
+    for row in rows:
+        data = archive.read(row["path"])
+        if len(data) != row["bytes"] or _sha(data) != row["sha256"]:
+            raise ArchiveError("Archive-set source digest mismatch")
+        # Independent nested manifest and native capture structure validation.
+        # The single-capture loader rejects recursive archive sets.
+        source = {"filename": row["path"].rsplit("/", 1)[-1],
+                  "sha256": row["sha256"], "bytes": len(data),
+                  "container_parent": "archive_set_v1", "container_member": row["path"]}
+        doc, info = _load_document_bytes(data, source, zip_hint=True, require_manifest=True)
+        if doc.get("format") != "claude-export-suite-capture" or doc.get("version") != 1:
+            raise ArchiveError("Archive set contains a non-native capture source")
+        _verify_native_set_bodies(doc)
+        yield doc, info
+
+
+def _load_documents(path):
+    """Read standalone capture/HAR or a bounded manifest-verified archive set."""
+    if path.stat().st_size > MAX_CAPTURE_BYTES:
+        raise ArchiveError("Input exceeds the 512 MiB file limit; no partial archive was produced")
+    content = path.read_bytes()
+    source_info = {"filename": path.name, "sha256": _sha(content), "bytes": len(content)}
+    zipped = path.suffix.lower() == ".zip" or content.startswith((b"PK\x03\x04", b"PK\x05\x06"))
+    if zipped:
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                if "archive-set.json" in archive.namelist():
+                    if len(content) > MAX_SET_BYTES + 4 * 1024 * 1024:
+                        raise ArchiveError("Archive-set container exceeds its size limit")
+                    for doc, info in _archive_set_sources(archive):
+                        info["parent_sha256"] = source_info["sha256"]
+                        yield doc, info
+                    return
+        except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
+            raise ArchiveError("Input ZIP could not be read: " + type(exc).__name__) from exc
+    yield _load_document_bytes(content, source_info, zip_hint=zipped)
+
+
+def _load_document(path):
+    """Compatibility helper for callers requiring exactly one source."""
+    docs = list(_load_documents(path))
+    if len(docs) != 1:
+        raise ArchiveError("Expected exactly one capture source")
+    return docs[0]
 
 
 def build_archive(inputs, output):
@@ -1100,24 +1215,26 @@ def build_archive(inputs, output):
         with zipfile.ZipFile(output_path, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as archive:
             created = True
             builder = _Builder(archive)
-            for source, path in enumerate(input_paths):
+            source = 0
+            for input_index, path in enumerate(input_paths):
                 try:
-                    document, source_info = _load_document(path)
+                    for document, source_info in _load_documents(path):
+                        source_info["source"] = source
+                        if isinstance(document.get("format"), str) and document["format"] in CAPTURE_FORMATS:
+                            source_info.update({"kind": "capture", "format": document["format"], "exported_at": document.get("exported_at"),
+                                                "recording_started_at": document.get("recording_started_at")})
+                            builder.import_capture(document, source)
+                        elif isinstance(document.get("log"), dict) and "entries" in document["log"]:
+                            source_info["kind"] = "har"
+                            builder.import_har(document, source)
+                        else:
+                            raise ArchiveError(f"Input {input_index} is neither a supported Claude capture v1 nor HAR")
+                        builder.sources.append(source_info)
+                        source += 1
                 except ArchiveError:
                     raise
                 except (OSError, ValueError, UnicodeError, RecursionError) as exc:
-                    raise ArchiveError(f"Could not read JSON input {source}: {type(exc).__name__}") from exc
-                source_info["source"] = source
-                if isinstance(document.get("format"), str) and document["format"] in CAPTURE_FORMATS:
-                    source_info.update({"kind": "capture", "format": document["format"], "exported_at": document.get("exported_at"),
-                                        "recording_started_at": document.get("recording_started_at")})
-                    builder.import_capture(document, source)
-                elif isinstance(document.get("log"), dict) and "entries" in document["log"]:
-                    source_info["kind"] = "har"
-                    builder.import_har(document, source)
-                else:
-                    raise ArchiveError(f"Input {source} is neither a supported Claude capture v1 nor HAR")
-                builder.sources.append(source_info)
+                    raise ArchiveError(f"Could not read JSON input {input_index}: {type(exc).__name__}") from exc
             return builder.finish()
     except BaseException:
         if created:
@@ -1127,7 +1244,7 @@ def build_archive(inputs, output):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("inputs", nargs="+", help="Capture JSON, sanitized HAR, or ZIP containing one capture.json")
+    parser.add_argument("inputs", nargs="+", help="Capture JSON, sanitized HAR, native capture ZIP, or verified archive-set ZIP")
     parser.add_argument("--output", help="New ZIP path (must not already exist)")
     parser.add_argument("--verify", action="store_true", help="Verify input ZIP members and SHA256SUMS; never extract")
     args = parser.parse_args(argv)

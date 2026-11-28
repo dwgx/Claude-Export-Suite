@@ -59,3 +59,8 @@ Zero-observation Duet bootstrap, related Code session filtering, English control
 ## v0.7 tests
 
 Run node --test tests/test_core.cjs tests/test_collector.cjs tests/test_views.cjs tests/test_catalog.cjs. New tests cover native ZIP/member/body validation, same-length corruption, exact scoped equivalence, foreign/unbound/asset separation, mixed scope rejection, bounded suggestions, explicit multi-product routes and missing product reporting. Browser harness checks pre-collection workspace identification, actual backup-file selection, index-only cleanup, and the custom product controls. Real-account all-product acceptance is still distinct.
+
+
+## v0.8 regression extension
+
+Add tests/test_dashboard.cjs to the Node test invocation. Test compact/dashboard tab selection preservation, per-product counters, aggregate diagnostics redaction, safe pacing, raw-only and AI-only outputs, byte-identical archive-set packaging, corrupt/oversized inputs, independent nested verification and import, and a forged-but-self-consistent transport manifest with inconsistent raw bytes. Synthetic browser checks remain separate from actual Claude account acceptance. Do not publish a complete-history claim from these tests.
