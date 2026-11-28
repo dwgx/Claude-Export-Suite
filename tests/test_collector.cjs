@@ -206,6 +206,7 @@ function harness(fetchImpl, options = {}) {
   }
   const dom = fakeDocument(downloads, blobs, options.mount);
   const prefs = new Map(options.consent === false ? [] : [['claude-export-suite.observe.v1','yes']]);
+  if(options.language)prefs.set('claude-export-suite.language.v1',options.language);
   const window = { fetch: fetchImpl, sessionStorage:{getItem:k=>prefs.get(k)||null,setItem:(k,v)=>prefs.set(k,String(v))} }; window.top = window; window.self = window;
   const context = vm.createContext({
     window, document: dom.document, location: new FixtureURL(options.location || 'https://claude.ai/duet?pane=tasks'), indexedDB,
@@ -853,4 +854,37 @@ test('explicit multi-batch selection includes only selected runs and preserves r
   assert.deepEqual(new Set(bundle.captures.map(c=>c.run_id)),new Set(bundle.selected_run_ids));
   assert.equal(bundle.export_scope,'explicit_selected_local_runs');assert.equal(bundle.captures.length,2);
   assert.ok(!indexedDB.reads.some(r=>['chunks','snapshots'].includes(r.store)&&r.query===hs[1].run));
+});
+
+
+test('v0.6 zero-observation Duet explicit read bootstraps only linked history',async()=>{
+  const calls=[];
+  const h=harness(async url=>{
+    const pathname=new URL(url).pathname;calls.push(pathname);
+    if(pathname==='/v1/code/channels')return responseFor(url,{data:[{id:'channel_fixture'}],next_cursor:null});
+    if(pathname.endsWith('/messages'))return responseFor(url,{data:[{id:'msg_fixture',session_id:'session_linked'}],next_cursor:null});
+    return responseFor(url,{data:[],next_cursor:null});
+  },{mount:true,consent:false,location:'https://claude.ai/duet?pane=tasks'});
+  await until(()=>h.select()?.children.length>0);
+  assert.equal(calls.length,0);
+  h.control('产品范围').value='duet';
+  h.button('读取已观察入口').click();
+  await until(()=>currentJob(h)?.queue.length===0&&!h.button('读取当前会话').disabled,15000);
+  assert.deepEqual(new Set(calls),new Set(['/v1/code/channels','/v1/code/channels/channel_fixture/messages','/v1/code/aibo/channels/channel_fixture/tasks','/v1/code/sessions/session_linked/events']));
+  assert.ok(!calls.includes('/v1/code/sessions'));
+  assert.equal(captures(h).length,4);
+});
+test('v0.6 English startup exposes the same working controls without collecting on mount',async()=>{
+  let calls=0;
+  const h=harness(async url=>{calls++;return responseFor(url,{data:[],next_cursor:null});},{mount:true,consent:false,language:'en'});
+  await until(()=>h.control('Export batch')?.children.length>0);
+  assert.equal(calls,0);
+  assert.equal(h.button('Collect history').getAttribute('aria-label'),'Read discovered sources');
+  assert.equal(h.control('Export format').value,'zip');
+  assert.ok(h.button('Language'));
+  assert.ok(h.status().includes('Observation is off'));
+  h.control('Products').value='duet';
+  h.button('Collect history').click();
+  await until(()=>currentJob(h)?.queue.length===0&&!h.button('Current conversation').disabled,5000);
+  assert.equal(calls,1);
 });

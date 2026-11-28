@@ -20,3 +20,5 @@ capture.json
 cookies*
 credentials*
 *sessionkey*
+
+release-dist/

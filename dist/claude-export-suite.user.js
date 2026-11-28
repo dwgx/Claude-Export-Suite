@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude Export Suite
 // @namespace    claude-export-suite
-// @version      0.5.0
+// @version      0.6.0
 // @description  Claude Chat / Cloud sessions / Duet / Projects / Artifacts / Scheduled 的统一私有归档工具。只读、原文保留、断点和缺口可检查。
 // @match        https://claude.ai/*
 // @grant        none
@@ -16,7 +16,7 @@
   const Core = (() => { const module = { exports: {} };
 'use strict';
 // Pure policy, discovery and durable queue logic. Transport owns network and storage.
-const VERSION = '0.5.0';
+const VERSION = '0.6.0';
 const ORIGIN = 'https://claude.ai';
 const PRODUCTS = ['legacy_chat', 'cloud_sessions', 'duet', 'projects', 'artifacts', 'scheduled', 'unknown'];
 const BAD_SEGMENT = /^(?:auth|oauth|login|logout|credentials?|secrets?|tokens?|settings|permissions?|members|accounts|syncs?|share|mark_read|composer_notices|presence|telemetry|rum|event_logging|track|marketplaces|execute|start|stop|cancel|delete|revoke|migration|run)$/i;
@@ -166,13 +166,14 @@ function pageProduct(value) {
   if (/^\/duet(?:\/|$)/.test(p)) return 'duet';
   if (/^\/code(?:\/|$)/.test(p)) return 'cloud_sessions';
   if (/^\/chat\/[A-Za-z0-9_-]+$/.test(p)) return 'legacy_chat';
-  if (/^\/projects?(?:\/|$)/.test(p)) return 'projects';
+  if (/^\/(?:cowork\/)?projects?(?:\/|$)/.test(p)) return 'projects';
   if (/^\/artifacts?(?:\/|$)/.test(p)) return 'artifacts';
-  if (/^\/scheduled(?:\/|$)/.test(p)) return 'scheduled';
+  if (/^\/scheduled(?:-task)?(?:\/|$)/.test(p)) return 'scheduled';
   return 'unknown';
 }
 function selectedProduct(d,products=PRODUCTS) {
-  return products.includes(d.product)||(d.kind==='organizations'&&products.includes('legacy_chat'));
+  return products.includes(d.product)||(d.kind==='organizations'&&products.includes('legacy_chat'))
+    ||(products.includes('duet')&&d.product==='cloud_sessions'&&['session','events'].includes(d.kind)&&d.mode!=='stream');
 }
 function endpointOrg(d) { return d.org_id||new URL(d.url).searchParams.get('org')||null; }
 function scopeAllows(d,scope) { const org=endpointOrg(d); return !org||org===scope; }
@@ -192,6 +193,8 @@ function seedsFromObserved(captures,pageUrl,orgId,options={}) {
   for (const capture of captures||[]) {
     if (!capture||capture.method!=='GET'||!isReadUrl(capture.url)||capture.url_redacted) continue;
     const d=describeEndpoint(capture.url);
+    // A Duet selection may follow explicit linked sessions, never a general Code catalogue.
+    if(d.product==='cloud_sessions'&&!products.includes('cloud_sessions')) continue;
     add(initialUrl(capture.url),'observed_get',{source_capture_id:capture.id});
     if (options.includeArchived&&d.kind==='conversations'&&new URL(capture.url,ORIGIN).searchParams.has('archived')) {
       const u=new URL(initialUrl(capture.url)); u.searchParams.set('archived','true');
@@ -207,6 +210,21 @@ function seedsFromObserved(captures,pageUrl,orgId,options={}) {
       add(ORIGIN+'/v1/code/sessions/'+m[1]+'/events?limit=150&sort_order=asc','legacy_source_get');
   }
   return seeds;
+}
+
+// Narrow, user-started bootstrap for the current page. These templates were
+// observed in the earlier web investigation; they are not an official API.
+function bootstrapSeeds(pageUrl,products,scope=null) {
+  if(!parsedUrl(pageUrl))return [];
+  const selected=checkedProducts(products||PRODUCTS), product=pageProduct(pageUrl);
+  const routes=[];
+  if(product==='duet'&&selected.includes('duet'))routes.push('/v1/code/channels');
+  if(product==='cloud_sessions'&&selected.includes('cloud_sessions'))routes.push('/v1/code/sessions?limit=50&omit_bound_device=true');
+  if(!routes.length&&selected.includes('legacy_chat')){
+    if(scope&&nativeId(scope))routes.push('/api/organizations/'+scope+'/chat_conversations');
+    else routes.push('/api/organizations');
+  }
+  return routes.map(path=>({url:canonicalUrl(ORIGIN+path),evidence:'reviewed_product_bootstrap'}));
 }
 
 function collectionItems(body,d) {
@@ -327,6 +345,10 @@ function references(body,d,url,options={}) {
       issues.push({code:'project_conversations_outside_selection',source_pointer:pointer,severity:'unverified',message:'项目会话目录含 Chat 引用，当前产品选择不包含 Chat 详情'});
     if (d.kind==='sessions'&&id)
       add(ORIGIN+'/v1/code/sessions/'+id+'/events?limit=150&sort_order=asc','legacy_source_get',pointer);
+    if(d.kind==='channels'&&d.product==='duet'&&id&&d.mode==='list'&&new URL(url).pathname==='/v1/code/channels'){
+      add(ORIGIN+'/v1/code/channels/'+id+'/messages','observed_content_template',pointer);
+      add(ORIGIN+'/v1/code/aibo/channels/'+id+'/tasks','observed_content_template',pointer);
+    }
     if (d.kind==='projects'&&id&&d.org_id) for (const child of ['','/docs','/files','/conversations_v2'])
       add(ORIGIN+'/api/organizations/'+d.org_id+'/projects/'+id+child,'observed_content_template',pointer);
   }
@@ -697,7 +719,7 @@ async function runJob(job,io) {
   await persist();return job;
 }
 
-module.exports={VERSION,ORIGIN,PRODUCTS,SuiteError,nativeId,describeEndpoint,isCaptureUrl,isReadUrl,isAssetUrl,sanitizeUrl,canonicalUrl,fullEventsUrl,initialUrl,pageProduct,seedsFromObserved,collectionItems,pagination,references,parseRetryAfter,createJob,validateJob,runJob};
+module.exports={VERSION,ORIGIN,PRODUCTS,SuiteError,nativeId,describeEndpoint,isCaptureUrl,isReadUrl,isAssetUrl,sanitizeUrl,canonicalUrl,fullEventsUrl,initialUrl,pageProduct,seedsFromObserved,bootstrapSeeds,collectionItems,pagination,references,parseRetryAfter,createJob,validateJob,runJob};
 
 return module.exports; })();
   const Views = (() => { const module = { exports: {} };
@@ -813,7 +835,7 @@ function buildViews(bundle, bodies, options={}) {
 module.exports={buildViews,literal,splitPayload,MAX_VIEW_BYTES,MAX_ASSET_VIEW_BYTES};
 
 return module.exports; })();
-  const VERSION = '0.5.0';
+  const VERSION = '0.6.0';
   const FORMAT = 'claude-export-suite-capture';
   const DB_NAME = 'claude-export-suite-v1';
   const MAX_CAPTURE_BYTES = 32 * 1024 * 1024;
@@ -929,8 +951,44 @@ return module.exports; })();
   };
   let databasePromise, panel, titleBox, statusBox, countBox, captureSwitch, exportButton, runSelect;
   let orgSelect, productSelect, readButton, currentButton, pauseButton, resumeButton, jobStatus, maxPagesInput, assetsInput, archivedInput;
+  const UI_EN = Object.freeze({"把你的 Claude 历史带走。": "Take your Claude history with you.", "Chat、Code、Duet、项目、作品与计划。私有归档，不上传。": "Chat, Code, Duet, projects, artifacts and schedules. Local archives, no uploads.", "全部产品（已发现）": "All discovered products", "未分类": "Unclassified", "未绑定组织（仅观察到的来源）": "No workspace bound (observed sources only)", "产品范围": "Products", "组织": "Workspace", "工作区": "Workspace", "高级设置": "Advanced", "每轮读取额度": "Requests per round", "读取额度预设": "Request budget presets", "本轮读取页数上限": "Request budget", "50 次": "50", "200 次": "200", "1,000 次": "1,000", "自定义": "Custom", "读取尝试（含重试，不含附件）；每次续作追加本轮额度，单任务累计最多 5,000 次。": "Attempts include retries, not assets. Resume adds this allowance, up to 5,000 per job.", "包含归档会话": "Include archived chats", "包含已观察到的归档筛选": "Include observed archive filters", "保存可读取的附件": "Save available attachments", "取回受支持的同源资产（其余引用列出缺口）": "Retrieve supported same-origin assets; report other references", "仅读取已发现的入口和受支持的同源资产。续作保留原任务的产品和附件设置。": "Reads reviewed/discovered routes and supported same-origin assets. Resume retains the original job options.", "记录当前页面": "Record visible page", "容量保护：单响应 32 MiB · 每批 64 MiB · 页面观察 8 MiB。达到上限先导出，再按断点续作。": "Limits: 32 MiB per response, 64 MiB per batch, 8 MiB DOM. Export before resuming.", "历史批次与续作": "History & resume", "导出批次": "Export batch", "批次": "Batch", "继续任务": "Resume job", "恢复所选批次断点": "Resume selected batch", "刷新列表": "Refresh list", "刷新批次列表": "Refresh batches", "历史批次不证明当前账号身份；续作前核对工作区。": "Historical batches do not prove the current account. Check workspace before resuming.", "合并多个本地批次": "Combine local batches", "取消合并选择": "Clear selection", "从最近 100 个批次中明确选择最多 40 个。可能含不同工作区；仅合并文件，不合并身份。": "Select up to 40 of the latest 100 batches. Different workspaces may be present; identities remain separate.", "Independent utility · 私有保存 · 仅限授权可读内容": "Independent utility · Local storage · Authorized content only", "导出格式": "Export format", "格式": "Format", "ZIP · 完整采集包（推荐）": "ZIP · Raw + reading views (recommended)", "Markdown · 阅读版": "Markdown · Reading view", "JSONL · AI 记录": "JSONL · AI records", "JSON · 原始采集": "JSON · Raw capture", "收集历史": "Collect history", "读取已观察入口": "Read discovered sources", "下载归档": "Download archive", "导出所选批次": "Download selected batches", "仅当前会话": "Current conversation", "读取当前会话": "Read current conversation", "暂停读取": "Pause reading", "暂停页面采集": "Pause observation", "开始页面采集": "Enable observation", "准备就绪 · 历史覆盖未核验": "Ready · Historical coverage unverified", "尚未观察到响应。可直接收集当前产品的已核对目录；或开启采集后刷新。": "No responses observed yet. Collect the reviewed catalogue for this product, or enable observation and refresh.", "尚未观察到响应。开启采集并刷新，或尝试读取当前会话。": "No responses observed yet. Enable observation and refresh, or try the current conversation.", "已保存页面请求不等于全部历史；导出时检查覆盖报告。": "Saved requests do not establish full history. Check coverage when exporting.", "正在保存本页加载的数据；历史覆盖尚未核验。": "Saving observed responses on this page; historical coverage unverified.", "页面采集尚未开启。可手动读取当前会话，或开启后浏览各产品。": "Observation is off. Read the current conversation or enable observation and visit product pages.", "本标签页采集已开启；刷新以观察初始请求。": "Observation enabled for this tab. Refresh to capture initial requests.", "已暂停页面的新请求采集；主动读取队列需单独暂停。": "New page observations paused. Pause an active read queue separately.", "Duet 当前线程不能由页面地址唯一识别；请使用收集历史。": "Duet thread is not uniquely identified by the page URL. Use Collect history.", "没有已发现的入口；开启页面采集后刷新或打开对应产品。": "No discovered source. Enable observation and refresh, or visit the target product.", "没有已观察到的可读取入口；请核对会话与工作区。": "No observed readable source. Check the conversation and workspace.", "正在按队列读取；每页保存后再推进断点。": "Reading queued sources; each page is saved before advancing.", "读取已停在断点；已保存部分可以导出。": "Reading paused at a checkpoint; saved data can be exported.", "本轮读取已结束；请查看缺口，账号历史完整性仍未核验。": "This round ended. Check gaps; account history remains unverified.", "正在检查所选批次大小…": "Checking selected batch sizes…", "已记录页面观察；DOM 不是原始会话全量。": "Visible page recorded. DOM is not a full conversation export.", "未选择合并批次": "No combined batches selected", "下载：当前批次": "Download: current batch", "准备就绪": "Ready", "正在收集": "Collecting", "已暂停 · 可续作": "Paused · resumable", "达到本轮读取额度": "Round budget reached", "服务限流 · 等待后续作": "Rate limited · wait to resume", "访问失效 · 停止读取": "Access denied · stopped", "读取受阻": "Blocked", "本地保存异常": "Local storage error", "已发现的读取队列结束": "Discovered queue exhausted", "读取结束 · 有缺口": "Finished · gaps remain", "Claude Export · 已暂停": "Claude Export · Paused", "Claude Export · 页面观察中": "Claude Export · Observing", "Claude Export · 观察暂停": "Claude Export · Observation paused", "Claude Export · 读取中": "Claude Export · Reading", "切换语言": "Language", "English / 中文": "English / 中文"});
+  const LANGUAGE_KEY='claude-export-suite.language.v1';
+  function getLanguage(){
+    try{const saved=window.localStorage?.getItem(LANGUAGE_KEY)||window.sessionStorage?.getItem(LANGUAGE_KEY);
+      if(saved==='en'||saved==='zh')return saved;}catch(_){}
+    return window.navigator?.language&&!/^zh\b|^zh-/i.test(window.navigator.language)?'en':'zh';
+  }
+  let language=getLanguage();
+  function ui(value){
+    value=String(value??'');
+    if(language!=='en')return value;
+    if(Object.hasOwn(UI_EN,value))return UI_EN[value];
+    let m;
+    if((m=value.match(/^(\d+) 个请求 · (.+) MiB · (\d+) 个未结束$/)))return m[1]+' requests · '+m[2]+' MiB · '+m[3]+' pending';
+    if((m=value.match(/^(.+)\n已读 (\d+) 次 · 待处理 (\d+) · 记录 (\d+) 项\n历史完整性：(有缺口|未核验)$/)))return ui(m[1])+'\n'+m[2]+' reads · '+m[3]+' queued · '+m[4]+' issues\nHistorical coverage: '+(m[5]==='有缺口'?'gaps':'unverified');
+    if((m=value.match(/^已选择 (\d+) 个批次$/)))return m[1]+' batches selected';
+    if((m=value.match(/^下载：已选择 (\d+) 个本地批次$/)))return 'Download: '+m[1]+' selected batches';
+    if(value.startsWith('下载：所选历史批次 · '))return 'Download: historical batch · '+value.slice('下载：所选历史批次 · '.length);
+    if(value.startsWith('选择批次 '))return 'Select batch '+value.slice('选择批次 '.length);
+    if(value.startsWith('当前 · '))return 'Current · '+value.slice('当前 · '.length).replace('时间未归属','Unknown time');
+    if(value.startsWith('历史 · '))return 'History · '+value.slice('历史 · '.length).replace('时间未归属','Unknown time');
+    if(value.startsWith('历史断点：'))return 'Historical checkpoint (identity unverified): '+value.slice('历史断点：'.length);
+    if(value.startsWith('已发起 '))return 'Download requested. Original receipt: '+value;
+    if(/[\u3400-\u9fff]/.test(value))return 'Details (original): '+value;
+    return value;
+  }
+  function localText(node,value){node.setAttribute('data-ces-text',value);node.textContent=ui(value);}
+  function localAria(node,value){node.setAttribute('data-ces-aria',value);node.setAttribute('aria-label',ui(value));}
+  function changeLanguage(root){
+    language=language==='zh'?'en':'zh';
+    try{window.localStorage?.setItem(LANGUAGE_KEY,language);window.sessionStorage?.setItem(LANGUAGE_KEY,language);}catch(_){}
+    for(const node of root.querySelectorAll('[data-ces-text]'))node.textContent=ui(node.getAttribute('data-ces-text'));
+    for(const node of root.querySelectorAll('[data-ces-aria]'))node.setAttribute('aria-label',ui(node.getAttribute('data-ces-aria')));
+    renderStatus();
+  }
+
   let domQueue = Promise.resolve(), lastDomSignature = '';
-  let budgetButtons = [], selectedRunHint, historicalDetails, advancedDetails, formatSelect, batchList, batchCount;
+  let budgetButtons = [], selectedRunHint, historicalDetails, advancedDetails, formatSelect, batchList, batchCount, discoveryHint;
   const combinedRuns=new Set();
 
   function issue(code, message, extra) {
@@ -1174,11 +1232,11 @@ return module.exports; })();
     for (const c of captures) { const org = Core.describeEndpoint(c.url)?.org_id; if(org) known.set(org,known.get(org)||org); }
     const previous = orgSelect.value || state.selectedOrg;
     orgSelect.replaceChildren();
-    const empty = document.createElement('option'); empty.value=''; empty.textContent='未绑定组织（仅观察到的来源）'; orgSelect.appendChild(empty);
+    const empty = document.createElement('option'); empty.value=''; localText(empty,'未绑定组织（仅观察到的来源）'); orgSelect.appendChild(empty);
     for(const [id,name] of known) { const option=document.createElement('option');option.value=id;option.textContent=name;orgSelect.appendChild(option); }
     if (historicalScope && Core.nativeId(historicalScope) && !known.has(historicalScope)) {
       const option=document.createElement('option'); option.value=historicalScope;
-      option.textContent='历史断点：'+historicalScope+'（当前账号身份未核验）'; orgSelect.appendChild(option);
+      localText(option,'历史断点：'+historicalScope+'（当前账号身份未核验）'); orgSelect.appendChild(option);
     }
     orgSelect.value = previous && (known.has(previous) || previous===historicalScope) ? previous : known.size===1 ? [...known.keys()][0] : '';
     state.selectedOrg = orgSelect.value || null;
@@ -1221,7 +1279,14 @@ return module.exports; })();
       const scoped = captures.filter(c => !state.selectedOrg || !Core.describeEndpoint(c.url)?.org_id || Core.describeEndpoint(c.url).org_id===state.selectedOrg);
       const products = selectedProduct==='all' ? Core.PRODUCTS : [selectedProduct];
       let seeds = Core.seedsFromObserved(currentOnly ? [] : scoped,location.href,state.selectedOrg,{ currentPage:currentOnly, products, includeArchived:archivedInput.checked });
-      if (!currentOnly && !seeds.length && (selectedProduct==='all'||selectedProduct==='legacy_chat')) seeds=[{url:'https://claude.ai/api/organizations',evidence:'legacy_source_get'}];
+      if (!currentOnly && !seeds.length) seeds=Core.bootstrapSeeds(location.href,products,state.selectedOrg);
+      if(!seeds.length){
+        if(currentOnly&&Core.pageProduct(location.href)==='duet'){
+          state.lastNotice='Duet 当前线程不能由页面地址唯一识别；请使用收集历史。';
+          renderStatus();return;
+        }
+        throw new Error(currentOnly?'没有已观察到的可读取入口；请核对会话与工作区。':'没有已发现的入口；开启页面采集后刷新或打开对应产品。');
+      }
       const job=Core.createJob(seeds,{ id:uid(),scope:state.selectedOrg,maxPages:requestedBudget(),downloadAssets:assetsInput.checked,followDetails:true,products });
       job.local_run_id=state.runId; await executeJob(job);
     } catch(error) { state.lastNotice=String(error.message||error);renderStatus(); }
@@ -1593,7 +1658,7 @@ return module.exports; })();
     for (const run of runs.sort((a, b) => String(b.started_at || '').localeCompare(String(a.started_at || '')))) {
       const option = document.createElement('option'); option.value = run.id;
       const date = run.started_at ? new Date(run.started_at).toLocaleString() : '时间未归属';
-      option.textContent = (run.id === state.runId ? '当前 · ' : '历史 · ') + date + ' · ' + run.id.slice(0, 8);
+      localText(option,(run.id === state.runId ? '当前 · ' : '历史 · ') + date + ' · ' + run.id.slice(0, 8));
       runSelect.appendChild(option);
     }
     runSelect.value = runs.some(run => run.id === selected) ? selected : state.runId;
@@ -1608,9 +1673,9 @@ return module.exports; })();
     for(const run of shown){
       const label=document.createElement('label');label.className='batch-option';
       const input=document.createElement('input');input.type='checkbox';input.checked=combinedRuns.has(run.id);
-      input.setAttribute('aria-label','选择批次 '+run.id);
+      localAria(input,'选择批次 '+run.id);
       const span=document.createElement('span');
-      span.textContent=(run.id===state.runId?'当前':'历史')+' · '+(Core.pageProduct(run.page_url)||'unknown')+' · '+(run.started_at?new Date(run.started_at).toLocaleString():'时间未归属')+' · '+run.id.slice(0,8);
+      localText(span,(run.id===state.runId?'当前':'历史')+' · '+(Core.pageProduct(run.page_url)||'unknown')+' · '+(run.started_at?new Date(run.started_at).toLocaleString():'时间未归属')+' · '+run.id.slice(0,8));
       input.addEventListener('change',()=>{
         if(input.checked&&combinedRuns.size>=40){input.checked=false;state.lastNotice='最多合并 40 个批次；请分组保存。';}
         else if(input.checked)combinedRuns.add(run.id);else combinedRuns.delete(run.id);
@@ -1718,19 +1783,27 @@ return module.exports; })();
   };
 
   function putText(node, value) {
-    if (node && node.textContent !== value) node.textContent = value;
+    const translated=ui(value);
+    if (node && node.textContent !== translated) node.textContent = translated;
   }
 
   function renderStatus() {
     if (!statusBox) return;
     putText(titleBox, 'Claude Export' + (state.recording && !state.storageFailed ? '' : ' · 已暂停'));
-    titleBox.setAttribute('aria-label', 'Claude Export · ' + (state.recording && !state.storageFailed ? '页面观察中' : '观察暂停'));
-    titleBox.setAttribute('title','Claude Export · '+(state.jobRunning?'读取中':state.recording?'页面观察中':'观察暂停'));
+    titleBox.setAttribute('aria-label',ui('Claude Export · ' + (state.recording && !state.storageFailed ? '页面观察中' : '观察暂停')));
+    titleBox.setAttribute('title',ui('Claude Export · '+(state.jobRunning?'读取中':state.recording?'页面观察中':'观察暂停')));
     titleBox.setAttribute('data-active',String(state.recording&&!state.storageFailed));
     titleBox.setAttribute('data-working',String(state.jobRunning));
     putText(statusBox, state.lastNotice);
     putText(countBox, state.captureCount + ' 个请求 · ' + (state.bytesThisPage/1048576).toFixed(1) + ' MiB · ' + state.pending.size + ' 个未结束');
+    if(discoveryHint){
+      const current=Core.pageProduct(location.href);
+      putText(discoveryHint,state.captureCount===0
+        ? (current==='duet'||current==='cloud_sessions'?'尚未观察到响应。可直接收集当前产品的已核对目录；或开启采集后刷新。':'尚未观察到响应。开启采集并刷新，或尝试读取当前会话。')
+        :'已保存页面请求不等于全部历史；导出时检查覆盖报告。');
+    }
     putText(captureSwitch, state.recording ? '暂停页面采集' : '开始页面采集');
+    captureSwitch.setAttribute('aria-label',ui(state.recording?'暂停页面采集':'开始页面采集'));
     captureSwitch.disabled = state.storageFailed;
     exportButton.disabled = state.exporting;
     if(formatSelect)formatSelect.disabled=state.exporting;
@@ -1768,11 +1841,11 @@ return module.exports; })();
     panel = document.createElement('div'); panel.id = 'claude-export-suite';
     panel.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483000';
     const root = panel.attachShadow({mode:'open'}), style = document.createElement('style');
-    style.textContent = ":host {\n  color-scheme: light dark;\n  --bg: #fcfbf8; --surface: #f4f2ed; --hover: #ebe8e1;\n  --ink: #282723; --muted: #69665f; --border: #dfdcd4;\n  --accent: #ad5035; --accent-hover: #97442d; --accent-ink: #fff;\n  --ring: #a54b32; --positive: #47735a;\n  color: var(--ink);\n  font: 13px/1.5 system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif;\n}\n@media (prefers-color-scheme: dark) {\n  :host {\n    --bg: #272623; --surface: #302f2b; --hover: #3c3934;\n    --ink: #f1eee7; --muted: #b9b3a9; --border: #48443e;\n    --accent: #d28a6d; --accent-hover: #e3a084; --accent-ink: #29211c;\n    --ring: #e5a48a; --positive: #a5c6aa;\n  }\n}\n* { box-sizing: border-box; }\n[hidden] { display: none !important; }\np { margin: 0; overflow-wrap: anywhere; }\nbutton, select, input { font: inherit; color: inherit; }\nbutton, select, input, summary { -webkit-tap-highlight-color: transparent; }\nbutton, select, summary { cursor: pointer; }\nbutton, select, input { transition: background .16s, border-color .16s, box-shadow .16s, transform .13s, opacity .16s; }\nbutton:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }\nbutton:disabled, input:disabled, select:disabled { opacity: .5; cursor: not-allowed; }\nbutton:not(:disabled):active { transform: translateY(1px) scale(.98); }\ndetails.shell {\n  border: 1px solid var(--border); border-radius: 18px; background: var(--bg);\n  box-shadow: 0 12px 40px #0003, 0 2px 8px #0001; width: max-content;\n  max-width: calc(100vw - 32px); overflow: clip;\n}\ndetails.shell[open] { width: 414px; }\nsummary { list-style: none; user-select: none; }\nsummary::-webkit-details-marker { display: none; }\n.shell > summary {\n  display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 12px 16px;\n  font-weight: 650; letter-spacing: -.025em;\n  transition: background .16s; white-space: nowrap;\n}\n.shell > summary:hover { background: var(--surface); }\n.shell > summary::before {\n  content: \"\"; display: block; width: 19px; height: 19px; flex: 0 0 19px;\n  background: var(--accent); mask: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3'/%3E%3C/svg%3E\") center/contain no-repeat;\n}\n.shell > summary::after, .disclosure > summary::after {\n  content: \"\"; width: 7px; height: 7px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted);\n  transform: rotate(45deg); margin-left: auto; transition: transform .2s;\n}\n.shell[open] > summary::after, .disclosure[open] > summary::after { transform: rotate(225deg); }\n.shell[open] > summary { font-size: 16px; min-height: 54px; border-bottom: 1px solid var(--border); }\n.shell[open] > .body { animation: enter .18s ease-out; }\n.body { display: flex; flex-direction: column; max-height: min(76vh, 620px); max-height: min(76dvh, 620px); }\n.body > section { padding: 18px 18px 12px; overflow-y: auto; min-height: 0; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }\n.eyebrow { color: var(--muted); font-size: 10px; letter-spacing: .085em; text-transform: uppercase; }\n.intro { font-family: Georgia, \"Times New Roman\", serif; font-size: 23px; line-height: 1.25; letter-spacing: -.035em; margin: 5px 0 7px; }\n.description { font-size: 12px; color: var(--muted); line-height: 1.6; }\n.stats { font-size: 11px; color: var(--muted); margin-top: 8px; font-variant-numeric: tabular-nums; }\n.fields { margin: 17px 0 13px; display: grid; gap: 9px; }\n.field-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: center; }\n.field { display: block; font-size: 12px; font-weight: 550; }\nselect, input[type=number] {\n  width: 100%; min-height: 36px; border: 1px solid var(--border); border-radius: 9px;\n  background: var(--bg); padding: 7px 32px 7px 10px; min-width: 0;\n}\nselect { appearance: none; background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23938b80' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\"); background-repeat: no-repeat; background-position: right 9px center; text-overflow: ellipsis; }\nselect:not(:disabled):hover, input[type=number]:not(:disabled):hover { border-color: var(--muted); background-color: var(--surface); }\n@supports (appearance: base-select) and selector(::picker(select)) {\n  select, ::picker(select) { appearance: base-select; }\n  select { background-image: none; padding: 7px 10px; align-items: center; }\n  select::picker-icon { color: var(--muted); transition: rotate .18s; }\n  select:open::picker-icon { rotate: 180deg; }\n  ::picker(select) {\n    background: var(--bg); color: var(--ink); border: 1px solid var(--border);\n    border-radius: 12px; padding: 5px; box-shadow: 0 8px 24px #0003; margin-block: 5px;\n    opacity: 0; transform: translateY(-4px);\n    transition: opacity .16s, transform .16s, display .16s allow-discrete, overlay .16s allow-discrete;\n  }\n  select:open::picker(select) { opacity: 1; transform: translateY(0); }\n  @starting-style { select:open::picker(select) { opacity: 0; transform: translateY(-4px); } }\n  option { padding: 9px 10px; border-radius: 7px; gap: 7px; }\n  option:hover, option:focus { background: var(--hover); }\n  option:checked { background: var(--surface); font-weight: 600; }\n  option::checkmark { color: var(--accent); order: 1; margin-left: auto; }\n}\n.job-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin: 14px 0 9px; }\n.job { font-size: 12px; line-height: 1.6; white-space: pre-line; font-variant-numeric: tabular-nums; }\n.job[data-state=running] { color: var(--ink); }\n.job[data-state=running]::before { content: \"\"; display: block; height: 3px; border-radius: 2px; margin-bottom: 9px; background: linear-gradient(90deg, transparent 0%, var(--accent) 46%, transparent 90%) 0/50% 100% no-repeat; animation: activity 1.5s ease-in-out infinite; }\n.notice { font-size: 11px; line-height: 1.55; color: var(--muted); margin: 7px 0 0; }\n.disclosure { border-bottom: 1px solid var(--border); }\n.disclosure > summary { display: flex; gap: 12px; align-items: center; padding: 12px 2px; font-weight: 550; font-size: 12px; }\n.disclosure > summary:hover { color: var(--accent); }\n.disclosure[open] > .drawer { animation: enter .18s ease-out; }\n.drawer { display: grid; gap: 12px; padding: 2px 0 14px; }\n.drawer .fields { margin: 0; }\n.budget { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); }\n.budget button { background: transparent; border: 1px solid transparent; min-height: 31px; padding: 4px 3px; border-radius: 7px; font-size: 11px; white-space: nowrap; }\n.budget button[aria-pressed=true] { background: var(--bg); border-color: var(--border); box-shadow: 0 1px 4px #0001; color: var(--ink); font-weight: 650; }\n.budget button:not(:disabled):hover { background: var(--hover); }\n.budget-note { color: var(--muted); font-size: 11px; line-height: 1.6; }\n.check { display: flex; gap: 10px; align-items: center; justify-content: space-between; cursor: pointer; min-height: 34px; }\n.check span { font-size: 12px; }\ninput[type=checkbox] {\n  appearance: none; position: relative; width: 34px; height: 20px; border: 1px solid var(--border);\n  border-radius: 100px; background: var(--hover); flex: 0 0 34px; margin: 0; cursor: pointer;\n}\ninput[type=checkbox]::before {\n  content: \"\"; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;\n  background: var(--bg); border-radius: 50%; box-shadow: 0 1px 3px #0003; transition: transform .18s cubic-bezier(.2,.8,.2,1);\n}\ninput[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }\ninput[type=checkbox]:checked::before { transform: translateX(14px); background: var(--accent-ink); }\n.check:has(input:disabled) { cursor: default; opacity: .7; }\n.actions { display: flex; gap: 7px; flex-wrap: wrap; }\n.actions button { flex: 1 1 auto; min-height: 36px; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 7px 10px; font-weight: 550; font-size: 12px; }\n.actions button:not(:disabled):hover { background: var(--hover); }\n.actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }\n.actions button.primary:not(:disabled):hover { background: var(--accent-hover); border-color: var(--accent-hover); box-shadow: 0 3px 9px #0002; }\n.actions button.quiet { border-color: transparent; background: transparent; font-weight: 500; color: var(--muted); }\n.body > footer { padding: 11px 18px 14px; flex-shrink: 0; border-top: 1px solid var(--border); background: var(--bg); }\n.footer-hint { color: var(--muted); font-size: 11px; margin-bottom: 7px; }\n.main-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }\n.main-actions button { min-height: 40px; }\n.secondary-actions { margin-top: 5px; }\n.secondary-actions button { min-height: 29px; padding: 4px 8px; }\n.fine { color: var(--muted); font-size: 10px; margin-top: 9px; }\nsmall { display: block; font-size: 11px; color: var(--muted); line-height: 1.6; }\n@keyframes enter { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }\n@keyframes activity { from { background-position: -100% 0; } to { background-position: 200% 0; } }\n@media (max-width: 420px) {\n  details.shell[open] { width: calc(100vw - 32px); }\n  .body > section { padding: 13px 13px 9px; }\n  .body > footer { padding: 9px 13px 11px; }\n  .intro { font-size: 21px; }\n  .field-row { grid-template-columns: 65px minmax(0,1fr); gap: 6px; }\n}\n@media (prefers-reduced-motion: reduce) { *, *::before, *::after, ::picker(select) { animation: none !important; transition: none !important; } }\n@media (forced-colors: active) { input[type=checkbox] { appearance: auto; width: 20px; height: 20px; } input[type=checkbox]::before { display: none; } }\n\n/* The actual userscript entry is a compact floating control, not a web app. */\ndetails.shell:not([open]) { width:48px; height:48px; border-radius:50%; }\n.shell:not([open]) > summary { width:46px; height:46px; min-height:46px; padding:0; justify-content:center; font-size:0; gap:0; position:relative; }\n.shell:not([open]) > summary::before { width:21px; height:21px; flex:0 0 21px; }\n.shell:not([open]) > summary::after { width:8px;height:8px;border:2px solid var(--bg);background:var(--muted);border-radius:50%;transform:none;position:absolute;right:5px;bottom:5px; }\n.shell:not([open]) > summary[data-active=true]::after { background:var(--positive); }\n.shell:not([open]) > summary[data-working=true]::after { background:var(--accent); animation: pulse 1.6s ease-in-out infinite; }\n.shell > summary { touch-action:none; }\n.format-row { margin:0 0 9px; }\n.format-row .field-row { grid-template-columns:44px minmax(0,1fr); }\n.observe-actions { margin-top:5px; justify-content:flex-end; }\n.observe-actions button { flex:0 1 auto; padding:3px 7px; min-height:27px; font-size:11px; }\n@keyframes pulse { 50% { opacity:.45; } }\n\n.batch-list { max-height:175px;overflow:auto;display:grid;gap:4px; }\n.batch-option { display:flex;gap:8px;align-items:center;padding:5px;border-radius:7px;font-size:11px;overflow-wrap:anywhere;cursor:pointer; }\n.batch-option:hover { background:var(--surface); }\n.batch-option input[type=checkbox] { flex:0 0 27px;width:27px;height:17px; }\n.batch-option input[type=checkbox]::before { width:11px;height:11px; }\n.batch-option input[type=checkbox]:checked::before { transform:translateX(10px); }\n"; root.appendChild(style);
+    style.textContent = ":host {\n  color-scheme: light dark;\n  --bg: #fcfbf8; --surface: #f4f2ed; --hover: #ebe8e1;\n  --ink: #282723; --muted: #69665f; --border: #dfdcd4;\n  --accent: #ad5035; --accent-hover: #97442d; --accent-ink: #fff;\n  --ring: #a54b32; --positive: #47735a;\n  color: var(--ink);\n  font: 13px/1.5 system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif;\n}\n@media (prefers-color-scheme: dark) {\n  :host {\n    --bg: #272623; --surface: #302f2b; --hover: #3c3934;\n    --ink: #f1eee7; --muted: #b9b3a9; --border: #48443e;\n    --accent: #d28a6d; --accent-hover: #e3a084; --accent-ink: #29211c;\n    --ring: #e5a48a; --positive: #a5c6aa;\n  }\n}\n* { box-sizing: border-box; }\n[hidden] { display: none !important; }\np { margin: 0; overflow-wrap: anywhere; }\nbutton, select, input { font: inherit; color: inherit; }\nbutton, select, input, summary { -webkit-tap-highlight-color: transparent; }\nbutton, select, summary { cursor: pointer; }\nbutton, select, input { transition: background .16s, border-color .16s, box-shadow .16s, transform .13s, opacity .16s; }\nbutton:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }\nbutton:disabled, input:disabled, select:disabled { opacity: .5; cursor: not-allowed; }\nbutton:not(:disabled):active { transform: translateY(1px) scale(.98); }\ndetails.shell {\n  border: 1px solid var(--border); border-radius: 18px; background: var(--bg);\n  box-shadow: 0 12px 40px #0003, 0 2px 8px #0001; width: max-content;\n  max-width: calc(100vw - 32px); overflow: clip;\n}\ndetails.shell[open] { width: 414px; }\nsummary { list-style: none; user-select: none; }\nsummary::-webkit-details-marker { display: none; }\n.shell > summary {\n  display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 12px 16px;\n  font-weight: 650; letter-spacing: -.025em;\n  transition: background .16s; white-space: nowrap;\n}\n.shell > summary:hover { background: var(--surface); }\n.shell > summary::before {\n  content: \"\"; display: block; width: 19px; height: 19px; flex: 0 0 19px;\n  background: var(--accent); mask: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3'/%3E%3C/svg%3E\") center/contain no-repeat;\n}\n.shell > summary::after, .disclosure > summary::after {\n  content: \"\"; width: 7px; height: 7px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted);\n  transform: rotate(45deg); margin-left: auto; transition: transform .2s;\n}\n.shell[open] > summary::after, .disclosure[open] > summary::after { transform: rotate(225deg); }\n.shell[open] > summary { font-size: 16px; min-height: 54px; border-bottom: 1px solid var(--border); }\n.shell[open] > .body { animation: enter .18s ease-out; }\n.body { display: flex; flex-direction: column; max-height: min(76vh, 620px); max-height: min(76dvh, 620px); }\n.body > section { padding: 18px 18px 12px; overflow-y: auto; min-height: 0; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }\n.eyebrow { color: var(--muted); font-size: 10px; letter-spacing: .085em; text-transform: uppercase; }\n.intro { font-family: Georgia, \"Times New Roman\", serif; font-size: 23px; line-height: 1.25; letter-spacing: -.035em; margin: 5px 0 7px; }\n.description { font-size: 12px; color: var(--muted); line-height: 1.6; }\n.stats { font-size: 11px; color: var(--muted); margin-top: 8px; font-variant-numeric: tabular-nums; }\n.fields { margin: 17px 0 13px; display: grid; gap: 9px; }\n.field-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: center; }\n.field { display: block; font-size: 12px; font-weight: 550; }\nselect, input[type=number] {\n  width: 100%; min-height: 36px; border: 1px solid var(--border); border-radius: 9px;\n  background: var(--bg); padding: 7px 32px 7px 10px; min-width: 0;\n}\nselect { appearance: none; background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23938b80' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\"); background-repeat: no-repeat; background-position: right 9px center; text-overflow: ellipsis; }\nselect:not(:disabled):hover, input[type=number]:not(:disabled):hover { border-color: var(--muted); background-color: var(--surface); }\n@supports (appearance: base-select) and selector(::picker(select)) {\n  select, ::picker(select) { appearance: base-select; }\n  select { background-image: none; padding: 7px 10px; align-items: center; }\n  select::picker-icon { color: var(--muted); transition: rotate .18s; }\n  select:open::picker-icon { rotate: 180deg; }\n  ::picker(select) {\n    background: var(--bg); color: var(--ink); border: 1px solid var(--border);\n    border-radius: 12px; padding: 5px; box-shadow: 0 8px 24px #0003; margin-block: 5px;\n    opacity: 0; transform: translateY(-4px);\n    transition: opacity .16s, transform .16s, display .16s allow-discrete, overlay .16s allow-discrete;\n  }\n  select:open::picker(select) { opacity: 1; transform: translateY(0); }\n  @starting-style { select:open::picker(select) { opacity: 0; transform: translateY(-4px); } }\n  option { padding: 9px 10px; border-radius: 7px; gap: 7px; }\n  option:hover, option:focus { background: var(--hover); }\n  option:checked { background: var(--surface); font-weight: 600; }\n  option::checkmark { color: var(--accent); order: 1; margin-left: auto; }\n}\n.job-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin: 14px 0 9px; }\n.job { font-size: 12px; line-height: 1.6; white-space: pre-line; font-variant-numeric: tabular-nums; }\n.job[data-state=running] { color: var(--ink); }\n.job[data-state=running]::before { content: \"\"; display: block; height: 3px; border-radius: 2px; margin-bottom: 9px; background: linear-gradient(90deg, transparent 0%, var(--accent) 46%, transparent 90%) 0/50% 100% no-repeat; animation: activity 1.5s ease-in-out infinite; }\n.notice { font-size: 11px; line-height: 1.55; color: var(--muted); margin: 7px 0 0; }\n.disclosure { border-bottom: 1px solid var(--border); }\n.disclosure > summary { display: flex; gap: 12px; align-items: center; padding: 12px 2px; font-weight: 550; font-size: 12px; }\n.disclosure > summary:hover { color: var(--accent); }\n.disclosure[open] > .drawer { animation: enter .18s ease-out; }\n.drawer { display: grid; gap: 12px; padding: 2px 0 14px; }\n.drawer .fields { margin: 0; }\n.budget { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); }\n.budget button { background: transparent; border: 1px solid transparent; min-height: 31px; padding: 4px 3px; border-radius: 7px; font-size: 11px; white-space: nowrap; }\n.budget button[aria-pressed=true] { background: var(--bg); border-color: var(--border); box-shadow: 0 1px 4px #0001; color: var(--ink); font-weight: 650; }\n.budget button:not(:disabled):hover { background: var(--hover); }\n.budget-note { color: var(--muted); font-size: 11px; line-height: 1.6; }\n.check { display: flex; gap: 10px; align-items: center; justify-content: space-between; cursor: pointer; min-height: 34px; }\n.check span { font-size: 12px; }\ninput[type=checkbox] {\n  appearance: none; position: relative; width: 34px; height: 20px; border: 1px solid var(--border);\n  border-radius: 100px; background: var(--hover); flex: 0 0 34px; margin: 0; cursor: pointer;\n}\ninput[type=checkbox]::before {\n  content: \"\"; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;\n  background: var(--bg); border-radius: 50%; box-shadow: 0 1px 3px #0003; transition: transform .18s cubic-bezier(.2,.8,.2,1);\n}\ninput[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }\ninput[type=checkbox]:checked::before { transform: translateX(14px); background: var(--accent-ink); }\n.check:has(input:disabled) { cursor: default; opacity: .7; }\n.actions { display: flex; gap: 7px; flex-wrap: wrap; }\n.actions button { flex: 1 1 auto; min-height: 36px; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 7px 10px; font-weight: 550; font-size: 12px; }\n.actions button:not(:disabled):hover { background: var(--hover); }\n.actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }\n.actions button.primary:not(:disabled):hover { background: var(--accent-hover); border-color: var(--accent-hover); box-shadow: 0 3px 9px #0002; }\n.actions button.quiet { border-color: transparent; background: transparent; font-weight: 500; color: var(--muted); }\n.body > footer { padding: 11px 18px 14px; flex-shrink: 0; border-top: 1px solid var(--border); background: var(--bg); }\n.footer-hint { color: var(--muted); font-size: 11px; margin-bottom: 7px; }\n.main-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }\n.main-actions button { min-height: 40px; }\n.secondary-actions { margin-top: 5px; }\n.secondary-actions button { min-height: 29px; padding: 4px 8px; }\n.fine { color: var(--muted); font-size: 10px; margin-top: 9px; }\nsmall { display: block; font-size: 11px; color: var(--muted); line-height: 1.6; }\n@keyframes enter { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }\n@keyframes activity { from { background-position: -100% 0; } to { background-position: 200% 0; } }\n@media (max-width: 420px) {\n  details.shell[open] { width: calc(100vw - 32px); }\n  .body > section { padding: 13px 13px 9px; }\n  .body > footer { padding: 9px 13px 11px; }\n  .intro { font-size: 21px; }\n  .field-row { grid-template-columns: 65px minmax(0,1fr); gap: 6px; }\n}\n@media (prefers-reduced-motion: reduce) { *, *::before, *::after, ::picker(select) { animation: none !important; transition: none !important; } }\n@media (forced-colors: active) { input[type=checkbox] { appearance: auto; width: 20px; height: 20px; } input[type=checkbox]::before { display: none; } }\n\n/* The actual userscript entry is a compact floating control, not a web app. */\ndetails.shell:not([open]) { width:48px; height:48px; border-radius:50%; }\n.shell:not([open]) > summary { width:46px; height:46px; min-height:46px; padding:0; justify-content:center; font-size:0; gap:0; position:relative; }\n.shell:not([open]) > summary::before { width:21px; height:21px; flex:0 0 21px; }\n.shell:not([open]) > summary::after { width:8px;height:8px;border:2px solid var(--bg);background:var(--muted);border-radius:50%;transform:none;position:absolute;right:5px;bottom:5px; }\n.shell:not([open]) > summary[data-active=true]::after { background:var(--positive); }\n.shell:not([open]) > summary[data-working=true]::after { background:var(--accent); animation: pulse 1.6s ease-in-out infinite; }\n.shell > summary { touch-action:none; }\n.format-row { margin:0 0 9px; }\n.format-row .field-row { grid-template-columns:44px minmax(0,1fr); }\n.observe-actions { margin-top:5px; justify-content:flex-end; }\n.observe-actions button { flex:0 1 auto; padding:3px 7px; min-height:27px; font-size:11px; }\n@keyframes pulse { 50% { opacity:.45; } }\n\n.batch-list { max-height:175px;overflow:auto;display:grid;gap:4px; }\n.batch-option { display:flex;gap:8px;align-items:center;padding:5px;border-radius:7px;font-size:11px;overflow-wrap:anywhere;cursor:pointer; }\n.batch-option:hover { background:var(--surface); }\n.batch-option input[type=checkbox] { flex:0 0 27px;width:27px;height:17px; }\n.batch-option input[type=checkbox]::before { width:11px;height:11px; }\n.batch-option input[type=checkbox]:checked::before { transform:translateX(10px); }\n\n.locale-row {display:flex;align-items:center;justify-content:space-between;gap:8px}\n.locale-row .eyebrow {flex:1;min-width:0}\n.locale-row button {background:transparent;color:var(--muted);border:0;cursor:pointer;font:inherit;font-size:11px;padding:5px 2px;white-space:nowrap}\n.locale-row button:hover {color:var(--accent)}\n.discovery-hint {font-size:11px;line-height:1.5;color:var(--muted);margin:0 0 10px}\n"; root.appendChild(style);
     function el(tag, cls, text) {
       const n=document.createElement(tag);
       if(cls)n.className=cls;
-      if(text)n.textContent=text;
+      if(text)localText(n,text);
       return n;
     }
     function option(select,value,label){const e=el('option',null,label);e.value=value;select.appendChild(e);}
@@ -1781,14 +1854,14 @@ return module.exports; })();
       name.setAttribute('for',id);node.id=id;row.append(name,node);parent.appendChild(row);
     }
     function button(text,action,kind='',accessibleName=text){
-      const b=el('button',kind,text);b.type='button';b.setAttribute('aria-label',accessibleName);b.addEventListener('click',action);return b;
+      const b=el('button',kind,text);b.type='button';localAria(b,accessibleName);b.addEventListener('click',action);return b;
     }
     function disclosure(label){
       const d=el('details','disclosure'),summary=el('summary',null,label),body=el('div','drawer');d.append(summary,body);return [d,body];
     }
     function check(parent,text,accessibleName){
       const label=el('label','check'),input=el('input'),span=el('span',null,text);
-      input.type='checkbox';input.checked=true;input.setAttribute('aria-label',accessibleName);label.append(span,input);parent.appendChild(label);return input;
+      input.type='checkbox';input.checked=true;localAria(input,accessibleName);label.append(span,input);parent.appendChild(label);return input;
     }
     const details=el('details','shell');titleBox=el('summary');details.appendChild(titleBox);
     const body=el('div','body'),section=el('section');
@@ -1796,19 +1869,21 @@ return module.exports; })();
     const intro=el('p','intro','把你的 Claude 历史带走。');
     const description=el('p','description','Chat、Code、Duet、项目、作品与计划。私有归档，不上传。');
     countBox=el('p','stats');
-    section.append(eyebrow,intro,description,countBox);
+    const top=el('div','locale-row');top.append(eyebrow,button('English / 中文',()=>changeLanguage(root),'quiet','切换语言'));
+    section.append(top,intro,description,countBox);
 
     const fields=el('div','fields');
-    productSelect=el('select');productSelect.setAttribute('aria-label','产品范围');
+    productSelect=el('select');localAria(productSelect,'产品范围');
     option(productSelect,'all','全部产品（已发现）');
     for(const [key,label] of Object.entries(PRODUCT_LABELS))option(productSelect,key,label);
     field(fields,'产品范围',productSelect,'ces-products');
-    orgSelect=el('select');orgSelect.setAttribute('aria-label','组织');
+    orgSelect=el('select');localAria(orgSelect,'组织');
     option(orgSelect,'','未绑定组织（仅观察到的来源）');
     orgSelect.addEventListener('change',()=>{state.selectedOrg=orgSelect.value||null;});
     field(fields,'工作区',orgSelect,'ces-org');
-    section.appendChild(fields);
-
+    discoveryHint=el('p','description discovery-hint');
+    section.append(fields,discoveryHint);
+    productSelect.addEventListener('change',renderStatus);
     const card=el('div','job-card');jobStatus=el('p','job');statusBox=el('p','notice');statusBox.setAttribute('role','status');
     captureSwitch=button('',()=>{
       state.recording=!state.recording&&!state.storageFailed;setObservation(state.recording);
@@ -1822,8 +1897,8 @@ return module.exports; })();
     let advanced;
     [advancedDetails,advanced]=disclosure('高级设置');
     advanced.appendChild(el('label','field','每轮读取额度'));
-    const budget=el('div','budget');budget.setAttribute('role','group');budget.setAttribute('aria-label','读取额度预设');
-    maxPagesInput=el('input');maxPagesInput.type='number';maxPagesInput.min='1';maxPagesInput.max='5000';maxPagesInput.step='1';maxPagesInput.value='200';maxPagesInput.hidden=true;maxPagesInput.setAttribute('aria-label','本轮读取页数上限');
+    const budget=el('div','budget');budget.setAttribute('role','group');localAria(budget,'读取额度预设');
+    maxPagesInput=el('input');maxPagesInput.type='number';maxPagesInput.min='1';maxPagesInput.max='5000';maxPagesInput.step='1';maxPagesInput.value='200';maxPagesInput.hidden=true;localAria(maxPagesInput,'本轮读取页数上限');
     const presets=[['50','50 次'],['200','200 次'],['1000','1,000 次'],['custom','自定义']];
     budgetButtons=presets.map(([value,label])=>{
       const b=button(label,()=>{
@@ -1845,7 +1920,7 @@ return module.exports; })();
 
     let history;
     [historicalDetails,history]=disclosure('历史批次与续作');
-    runSelect=el('select');runSelect.setAttribute('aria-label','导出批次');
+    runSelect=el('select');localAria(runSelect,'导出批次');
     runSelect.addEventListener('change',()=>{renderStatus();selectedRunContext().catch(error=>{state.lastNotice='读取断点范围失败：'+String(error.message||error);renderStatus();});});
     const historyFields=el('div','fields');field(historyFields,'批次',runSelect,'ces-runs');history.appendChild(historyFields);
     const historyActions=el('nav','actions');
@@ -1861,7 +1936,7 @@ return module.exports; })();
 
     const footer=el('footer'),actions=el('nav','actions main-actions'),secondary=el('nav','actions secondary-actions');
     selectedRunHint=el('p','footer-hint');
-    formatSelect=el('select');formatSelect.setAttribute('aria-label','导出格式');
+    formatSelect=el('select');localAria(formatSelect,'导出格式');
     option(formatSelect,'zip','ZIP · 完整采集包（推荐）');
     option(formatSelect,'md','Markdown · 阅读版');
     option(formatSelect,'jsonl','JSONL · AI 记录');

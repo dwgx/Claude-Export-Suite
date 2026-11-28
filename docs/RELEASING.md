@@ -20,3 +20,8 @@ After the owner approves publication, review the example workflow and copy it to
 The install URL becomes meaningful only after deployment; do not invent it before a site actually exists.
 
 Official reference: https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site
+
+
+## v0.6 packaging
+
+Run python -B tools/package_release.py --committed after committing the reviewed tree and passing the release gate to generate a source-only ZIP, portable user kit, userscript and release-manifest.json in a new release-dist version directory. It refuses to overwrite an existing version directory. It does not publish. All Actions in the active test workflow and inactive Pages template are pinned to reviewed commit SHAs. See [中文发布流程](RELEASING.zh-CN.md).

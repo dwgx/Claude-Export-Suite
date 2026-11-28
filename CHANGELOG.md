@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 — release-candidate preview
+
+- Reviewed zero-observation Duet / Code catalogue bootstrap; linked Code events within Duet scope.
+- English and Chinese floating controls, discovery and coverage hints.
+- Exact ZIP manifest verification, legacy import distinction, verified-before-merge and portable packaging.
+- Bilingual README, usage, protocol, static Pages and release documentation; Actions pinned by SHA.
+- Real-account acceptance remains pending; no public deployment.
+
 ## 0.5.0 — preview
 
 - Moveable floating download control, separate advanced settings and history, four browser export formats.

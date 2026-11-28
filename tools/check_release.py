@@ -18,6 +18,7 @@ CONTRIBUTING.md
 LICENSE
 package.json
 README.md
+README.zh-CN.md
 SECURITY.md
 THIRD_PARTY_NOTICES.md
 dist/claude-export-suite.user.js
@@ -28,12 +29,18 @@ docs/RELEASING.md
 docs/SECURITY.md
 docs/TESTING.md
 docs/USAGE.zh-CN.md
+docs/USAGE.en.md
+docs/PROTOCOL.zh-CN.md
+docs/LICENSE.zh-CN.md
+docs/RELEASING.zh-CN.md
+docs/RESEARCH.md
 fixtures/app.js
 fixtures/fixture.css
 fixtures/index.html
 fixtures/server.py
 site/index.html
 site/style.css
+site/zh-CN.html
 src/collector-base.user.js
 src/core.cjs
 src/panel.css
@@ -43,9 +50,11 @@ tests/test_collector.cjs
 tests/test_core.cjs
 tests/test_suite_archive.py
 tests/test_views.cjs
+tests/test_verify_archive.py
 tools/build.py
 tools/build_site.py
 tools/check_release.py
+tools/package_release.py
 """.strip().splitlines()))
 
 RULES = {

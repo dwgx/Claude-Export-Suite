@@ -954,6 +954,79 @@ class _Builder:
         return manifest
 
 
+def verify_zip_members(archive, *, require_manifest=True):
+    """Verify exact member names and SHA256SUMS without extracting any files."""
+    infos = archive.infolist()
+    if not infos or len(infos) > MAX_ZIP_MEMBERS:
+        raise ArchiveError("Input ZIP has invalid member count")
+    names, portable_names, files, total = set(), set(), {}, 0
+    for info in infos:
+        name = info.filename
+        parts = name.rstrip("/").split("/")
+        if (name.startswith("/") or "\\" in name or re.match(r"^[A-Za-z]:", name)
+                or any(part in ("", ".", "..") for part in parts)
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in name)):
+            raise ArchiveError("Input ZIP has an unsafe or ambiguous member path")
+        if name in names or name.rstrip("/").casefold() in portable_names:
+            raise ArchiveError("Input ZIP has duplicate or case-colliding member names")
+        names.add(name)
+        portable_names.add(name.rstrip("/").casefold())
+        if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+            raise ArchiveError("Input ZIP contains a symbolic link")
+        if info.flag_bits & 1:
+            raise ArchiveError("Encrypted ZIP members are not supported")
+        total += info.file_size
+        if info.file_size > MAX_CAPTURE_BYTES or total > MAX_ZIP_TOTAL_BYTES:
+            raise ArchiveError("Input ZIP declares oversized members")
+        if not info.is_dir():
+            files[name] = info
+    if "SHA256SUMS" not in files:
+        if require_manifest:
+            raise ArchiveError("No SHA256SUMS; legacy archive cannot be fully verified")
+        return {"manifest_status": "absent", "members_verified": 0}
+    manifest = files["SHA256SUMS"]
+    if manifest.file_size > 4 * 1048576:
+        raise ArchiveError("SHA256SUMS exceeds the verification limit")
+    try:
+        lines = archive.read(manifest).decode("utf-8", errors="strict").splitlines()
+    except UnicodeError as exc:
+        raise ArchiveError("Invalid manifest encoding") from exc
+    expected = {}
+    for line in lines:
+        match = re.fullmatch(r"([0-9a-fA-F]{64})  (.+)", line)
+        if not match or match[2] in expected:
+            raise ArchiveError("Malformed or duplicate SHA256SUMS entry")
+        expected[match[2]] = match[1].lower()
+    if set(expected) != set(files) - {"SHA256SUMS"}:
+        raise ArchiveError("SHA256SUMS does not cover the exact ZIP file set")
+    verified = 0
+    for name, digest in expected.items():
+        h = hashlib.sha256()
+        length = 0
+        with archive.open(files[name]) as member:
+            for chunk in iter(lambda: member.read(1024 * 1024), b""):
+                length += len(chunk)
+                if length > files[name].file_size:
+                    raise ArchiveError("Member exceeds declared length")
+                h.update(chunk)
+        if length != files[name].file_size or h.hexdigest() != digest:
+            # Never print untrusted member paths or content in a failure report.
+            raise ArchiveError("ZIP member hash or length mismatch")
+        verified += 1
+    return {"manifest_status": "verified", "members_verified": verified,
+            "payload_bytes": total - manifest.file_size}
+
+
+def verify_archive(path):
+    """A local integrity check; never establishes origin or account completeness."""
+    path = Path(path)
+    if path.stat().st_size > MAX_ZIP_TOTAL_BYTES:
+        raise ArchiveError("ZIP exceeds verification size limit")
+    with zipfile.ZipFile(path) as archive:
+        result = verify_zip_members(archive)
+    return {**result, "account_completeness": "unverified", "origin_authenticated": False}
+
+
 def _load_document(path):
     """Read JSON, HAR, or a ZIP's unique capture.json without extracting files."""
     if path.stat().st_size > MAX_CAPTURE_BYTES:
@@ -987,6 +1060,8 @@ def _load_document(path):
                 if len(candidates) != 1:
                     raise ArchiveError("Input ZIP must contain exactly one capture.json")
                 selected = candidates[0]
+                manifest_check = verify_zip_members(archive, require_manifest=False)
+                source_info.update(manifest_check)
                 with archive.open(selected) as member:
                     payload = member.read(MAX_CAPTURE_BYTES + 1)
                 if len(payload) > MAX_CAPTURE_BYTES:
@@ -1053,8 +1128,21 @@ def build_archive(inputs, output):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inputs", nargs="+", help="Capture JSON, sanitized HAR, or ZIP containing one capture.json")
-    parser.add_argument("--output", required=True, help="New ZIP path (must not already exist)")
+    parser.add_argument("--output", help="New ZIP path (must not already exist)")
+    parser.add_argument("--verify", action="store_true", help="Verify input ZIP members and SHA256SUMS; never extract")
     args = parser.parse_args(argv)
+    if args.verify:
+        if args.output:
+            parser.error("--verify cannot be combined with --output")
+        try:
+            for index, path in enumerate(args.inputs):
+                print(json.dumps({"input_index": index, **verify_archive(path)}, ensure_ascii=False))
+        except (ArchiveError, OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
+            print(f"Verification failed: {type(exc).__name__}", file=sys.stderr)
+            return 2
+        return 0
+    if not args.output:
+        parser.error("--output is required unless --verify is used")
     try:
         manifest = build_archive(args.inputs, args.output)
     except (ArchiveError, OSError, zipfile.BadZipFile) as exc:

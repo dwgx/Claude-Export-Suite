@@ -529,3 +529,23 @@ test('full session query and empty body with unknown tool blocks are retained wi
   assert.equal(job.done.length,1);assert.deepEqual(body,before);assert.equal(job.coverage,'unverified');
   Core.validateJob(job);
 });
+
+
+test('v0.6 bootstrap is explicit and restricted to reviewed current product routes',()=>{
+  const C=require('../src/core.cjs');
+  assert.deepEqual(C.bootstrapSeeds('https://claude.ai/duet?pane=tasks',['duet']).map(x=>x.url),['https://claude.ai/v1/code/channels']);
+  assert.deepEqual(C.bootstrapSeeds('https://claude.ai/duet',['scheduled']),[]);
+  assert.deepEqual(C.bootstrapSeeds('https://outside.invalid/duet',['duet','legacy_chat']),[]);
+  assert.equal(C.bootstrapSeeds('https://claude.ai/code/session_fixture',['cloud_sessions'])[0].url,'https://claude.ai/v1/code/sessions?limit=50&omit_bound_device=true');
+});
+test('v0.6 Duet catalogue follows channels and linked sessions, not a general Code catalogue',()=>{
+  const C=require('../src/core.cjs'),origin='https://claude.ai',url=origin+'/v1/code/channels';
+  const children=C.references({data:[{id:'channel_fixture'}]},C.describeEndpoint(url),url,{products:['duet'],scope:null});
+  assert.deepEqual(children.reads.map(x=>x.url).sort(),[origin+'/v1/code/aibo/channels/channel_fixture/tasks',origin+'/v1/code/channels/channel_fixture/messages']);
+  const m=origin+'/v1/code/channels/channel_fixture/messages';
+  const links=C.references({data:[{id:'m_fixture',session_id:'session_linked',url:origin+'/v1/code/sessions'}]},C.describeEndpoint(m),m,{products:['duet'],scope:null});
+  assert.equal(links.reads.length,1);
+  assert.match(links.reads[0].url,/\/sessions\/session_linked\/events/);
+  const seeds=C.seedsFromObserved([{method:'GET',url:origin+'/v1/code/sessions/session_unrelated/events',id:'unrelated'}],origin+'/duet',null,{products:['duet']});
+  assert.deepEqual(seeds,[]);
+});

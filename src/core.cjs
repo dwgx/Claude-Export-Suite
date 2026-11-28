@@ -1,6 +1,6 @@
 'use strict';
 // Pure policy, discovery and durable queue logic. Transport owns network and storage.
-const VERSION = '0.5.0';
+const VERSION = '0.6.0';
 const ORIGIN = 'https://claude.ai';
 const PRODUCTS = ['legacy_chat', 'cloud_sessions', 'duet', 'projects', 'artifacts', 'scheduled', 'unknown'];
 const BAD_SEGMENT = /^(?:auth|oauth|login|logout|credentials?|secrets?|tokens?|settings|permissions?|members|accounts|syncs?|share|mark_read|composer_notices|presence|telemetry|rum|event_logging|track|marketplaces|execute|start|stop|cancel|delete|revoke|migration|run)$/i;
@@ -150,13 +150,14 @@ function pageProduct(value) {
   if (/^\/duet(?:\/|$)/.test(p)) return 'duet';
   if (/^\/code(?:\/|$)/.test(p)) return 'cloud_sessions';
   if (/^\/chat\/[A-Za-z0-9_-]+$/.test(p)) return 'legacy_chat';
-  if (/^\/projects?(?:\/|$)/.test(p)) return 'projects';
+  if (/^\/(?:cowork\/)?projects?(?:\/|$)/.test(p)) return 'projects';
   if (/^\/artifacts?(?:\/|$)/.test(p)) return 'artifacts';
-  if (/^\/scheduled(?:\/|$)/.test(p)) return 'scheduled';
+  if (/^\/scheduled(?:-task)?(?:\/|$)/.test(p)) return 'scheduled';
   return 'unknown';
 }
 function selectedProduct(d,products=PRODUCTS) {
-  return products.includes(d.product)||(d.kind==='organizations'&&products.includes('legacy_chat'));
+  return products.includes(d.product)||(d.kind==='organizations'&&products.includes('legacy_chat'))
+    ||(products.includes('duet')&&d.product==='cloud_sessions'&&['session','events'].includes(d.kind)&&d.mode!=='stream');
 }
 function endpointOrg(d) { return d.org_id||new URL(d.url).searchParams.get('org')||null; }
 function scopeAllows(d,scope) { const org=endpointOrg(d); return !org||org===scope; }
@@ -176,6 +177,8 @@ function seedsFromObserved(captures,pageUrl,orgId,options={}) {
   for (const capture of captures||[]) {
     if (!capture||capture.method!=='GET'||!isReadUrl(capture.url)||capture.url_redacted) continue;
     const d=describeEndpoint(capture.url);
+    // A Duet selection may follow explicit linked sessions, never a general Code catalogue.
+    if(d.product==='cloud_sessions'&&!products.includes('cloud_sessions')) continue;
     add(initialUrl(capture.url),'observed_get',{source_capture_id:capture.id});
     if (options.includeArchived&&d.kind==='conversations'&&new URL(capture.url,ORIGIN).searchParams.has('archived')) {
       const u=new URL(initialUrl(capture.url)); u.searchParams.set('archived','true');
@@ -191,6 +194,21 @@ function seedsFromObserved(captures,pageUrl,orgId,options={}) {
       add(ORIGIN+'/v1/code/sessions/'+m[1]+'/events?limit=150&sort_order=asc','legacy_source_get');
   }
   return seeds;
+}
+
+// Narrow, user-started bootstrap for the current page. These templates were
+// observed in the earlier web investigation; they are not an official API.
+function bootstrapSeeds(pageUrl,products,scope=null) {
+  if(!parsedUrl(pageUrl))return [];
+  const selected=checkedProducts(products||PRODUCTS), product=pageProduct(pageUrl);
+  const routes=[];
+  if(product==='duet'&&selected.includes('duet'))routes.push('/v1/code/channels');
+  if(product==='cloud_sessions'&&selected.includes('cloud_sessions'))routes.push('/v1/code/sessions?limit=50&omit_bound_device=true');
+  if(!routes.length&&selected.includes('legacy_chat')){
+    if(scope&&nativeId(scope))routes.push('/api/organizations/'+scope+'/chat_conversations');
+    else routes.push('/api/organizations');
+  }
+  return routes.map(path=>({url:canonicalUrl(ORIGIN+path),evidence:'reviewed_product_bootstrap'}));
 }
 
 function collectionItems(body,d) {
@@ -311,6 +329,10 @@ function references(body,d,url,options={}) {
       issues.push({code:'project_conversations_outside_selection',source_pointer:pointer,severity:'unverified',message:'项目会话目录含 Chat 引用，当前产品选择不包含 Chat 详情'});
     if (d.kind==='sessions'&&id)
       add(ORIGIN+'/v1/code/sessions/'+id+'/events?limit=150&sort_order=asc','legacy_source_get',pointer);
+    if(d.kind==='channels'&&d.product==='duet'&&id&&d.mode==='list'&&new URL(url).pathname==='/v1/code/channels'){
+      add(ORIGIN+'/v1/code/channels/'+id+'/messages','observed_content_template',pointer);
+      add(ORIGIN+'/v1/code/aibo/channels/'+id+'/tasks','observed_content_template',pointer);
+    }
     if (d.kind==='projects'&&id&&d.org_id) for (const child of ['','/docs','/files','/conversations_v2'])
       add(ORIGIN+'/api/organizations/'+d.org_id+'/projects/'+id+child,'observed_content_template',pointer);
   }
@@ -681,4 +703,4 @@ async function runJob(job,io) {
   await persist();return job;
 }
 
-module.exports={VERSION,ORIGIN,PRODUCTS,SuiteError,nativeId,describeEndpoint,isCaptureUrl,isReadUrl,isAssetUrl,sanitizeUrl,canonicalUrl,fullEventsUrl,initialUrl,pageProduct,seedsFromObserved,collectionItems,pagination,references,parseRetryAfter,createJob,validateJob,runJob};
+module.exports={VERSION,ORIGIN,PRODUCTS,SuiteError,nativeId,describeEndpoint,isCaptureUrl,isReadUrl,isAssetUrl,sanitizeUrl,canonicalUrl,fullEventsUrl,initialUrl,pageProduct,seedsFromObserved,bootstrapSeeds,collectionItems,pagination,references,parseRetryAfter,createJob,validateJob,runJob};

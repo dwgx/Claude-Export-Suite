@@ -50,3 +50,8 @@ Record the exact bundle hash with results. If source changes after a pass, rebui
 Manually install the reviewed script through the browser's supported workflow. Sample Chat with alternate branches, a tool-heavy cloud Code session, an older Duet thread, a Task with history, an enabled and disabled schedule, project docs / files, and an artifact with an actual download. Reconcile discovered IDs with visible catalogs, prove each pagination terminal, and compare saved assets to their visible download. Test multiple organizations separately where applicable.
 
 If schema or access differs, retain the raw response and mark the missing adapter. A stopped account session or inaccessible original stays a reported limitation; it is not bypassed. Public publication is a later explicit action after source / fixture / private-data review.
+
+
+## v0.6 regression extensions
+
+Zero-observation Duet bootstrap, related Code session filtering, English controls, manifest exact-member verification, same-length corruption, legacy manifest absence and path collisions are explicit cases. Before release, additionally verify the portable and source ZIPs, bilingual site links, and actual account coverage.

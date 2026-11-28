@@ -13,9 +13,9 @@ def main():
     if out.is_symlink():raise SystemExit('Unexpected site output symlink')
     out.mkdir(exist_ok=True)
     sources={
-        'index.html':'site/index.html','style.css':'site/style.css',
+        'index.html':'site/index.html','zh-CN.html':'site/zh-CN.html','style.css':'site/style.css',
         'claude-export-suite.user.js':'dist/claude-export-suite.user.js',
-        'USAGE.zh-CN.md':'docs/USAGE.zh-CN.md','PROTOCOL.md':'docs/PROTOCOL.md',
+        'USAGE.zh-CN.md':'docs/USAGE.zh-CN.md','USAGE.en.md':'docs/USAGE.en.md','PROTOCOL.md':'docs/PROTOCOL.md','PROTOCOL.zh-CN.md':'docs/PROTOCOL.zh-CN.md',
         'SECURITY.md':'docs/SECURITY.md','LICENSE':'LICENSE',
     }
     allowed=set(sources)|{'SHA256SUMS','version.json','.nojekyll'}

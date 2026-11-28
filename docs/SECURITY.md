@@ -37,3 +37,8 @@ There is no public issue tracker or security mailbox yet. Before sharing a repor
 ## v0.5 observation and export
 
 First-use passive observation is off. Opt-in is stored in sessionStorage for the tab, not a verified account identity. Explicit collection is independently user-started. Login pages do not mount the collector; observation is stopped on recognized authentication paths. A same-tab account change without a recognized login route may not be detectable: pause observation before switching accounts and select historical batches explicitly. Export recomputes saved-body digests, reports mismatches, and never promotes corrupted assets. Browser Markdown renders observed text as literal indented blocks; JSONL and assets remain private untrusted data. No archive is encrypted.
+
+
+## v0.6 integrity and discovery
+
+Explicit collection may start at reviewed catalogue paths on Duet or Code; no network reads are initiated on mount. Linked sessions are followed only as part of selected product discovery. ZIP verification checks the exact file set and hashes but is not a signature. A malicious party that changes data and recomputes all hashes can still produce a valid package; keep trusted copies and verify provenance separately.

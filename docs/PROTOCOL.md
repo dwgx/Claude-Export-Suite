@@ -40,3 +40,8 @@ SHA256SUMS lists every member except itself. Verify member hashes against their 
 4. Keep owner messages, model claims, tool arguments, tool results and attachment evidence distinct. Never treat a model's claim as an externally verified action.
 
 No interpretation upgrades historical coverage from unverified to complete.
+
+
+## v0.6 verification
+
+Run python archive.py batch.zip --verify to check the exact file member set and streaming SHA-256 values without extraction. A manifest-bearing capture is verified before merge; a legacy capture without a manifest may be imported with manifest_status absent. Valid hashes do not authenticate the provider or establish completeness. [中文协议](PROTOCOL.zh-CN.md).

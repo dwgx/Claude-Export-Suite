@@ -1,6 +1,6 @@
 # 使用指南
 
-Claude Export Suite v0.5.0 预览版。它是运行在 Claude 网页中的 Tampermonkey 浮窗，而不是独立网站客户端。
+Claude Export Suite v0.6.0 预览版。它是运行在 Claude 网页中的 Tampermonkey 浮窗，而不是独立网站客户端。
 
 ## 第一次安装
 
@@ -45,3 +45,14 @@ Claude Export Suite v0.5.0 预览版。它是运行在 Claude 网页中的 Tampe
 - 切换账号：先暂停观察并核对工作区；历史批次可能来自不同账号。
 - 原始记录可能含私人内容、工具输入输出或文件。不要提交到公开仓库；ZIP 不加密。
 - 真实账号的全量验收尚未完成。当前的功能测试是合成环境证据，不代表所有 Claude 产品接口均已适配。
+
+
+## v0.6 进一步使用
+
+浮窗支持中英文切换。详细诊断保留原语言。Duet、Code 当前页零观测时可主动收集已核对目录；Duet 仅跟随明确关联的 Code session，不收集无关全量 Code 目录。独立验证与合并：
+
+    python archive.py first.zip second.zip --verify
+    python archive.py first.zip second.zip --output combined.zip
+    python archive.py combined.zip --verify
+
+严格校验不解压文件。旧无 SHA256SUMS 输入可导入但不能通过严格验证；合并包不是浏览器断点。

@@ -2,9 +2,9 @@
 
 A local-first userscript for archiving your Claude web history — Chat, cloud Code sessions, Duet, projects, artifacts and scheduled work.
 
-**v0.5.0 · Preview · Not published**
+**v0.6.0 · Preview · Not published**
 
-[简体中文使用指南](docs/USAGE.zh-CN.md) · [Archive protocol](docs/PROTOCOL.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
+[简体中文](README.zh-CN.md) · [English guide](docs/USAGE.en.md) · [中文使用指南](docs/USAGE.zh-CN.md) · [Archive protocol](docs/PROTOCOL.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
 ## Start here
 
@@ -12,7 +12,7 @@ A local-first userscript for archiving your Claude web history — Chat, cloud C
 2. Open Claude. The small floating download icon opens the exporter. Click **开始页面采集** (enable observation for this tab) and refresh. Visit the product pages you want to archive. Select the appropriate product and workspace; collect the observed history, or collect the current supported conversation.
 3. Select **ZIP** and download. Open the reading view or the AI records directly — Python is not required. For larger archives, export several batches and combine them offline.
 
-The floating panel can be moved by dragging its header. Right-click the header to reset its position. Advanced settings, request budgets, and historical batches are separate from the primary actions.
+The UI supports English and Chinese. An explicit Duet or Code collection can bootstrap from reviewed catalogue routes even when zero page responses were observed. Duet follows explicit linked Code events, not unrelated global session listings. The floating panel can be moved by dragging its header. Right-click the header to reset its position. Advanced settings, request budgets, and historical batches are separate from the primary actions.
 
 ## Formats
 
@@ -47,6 +47,7 @@ Node.js 22+ and Python 3.12+. No package installation required.
     python -B -m unittest discover -s tests -p "test*archive.py" -v
     python -B tools/check_release.py --source
     python -B tools/build_site.py
+    python -B tools/package_release.py
 
 The synthetic test service is separate from the userscript:
 
@@ -56,7 +57,9 @@ Open its loopback address only for development. It does not access a real Claude
 
 For larger or multi-batch archives, use the optional offline importer:
 
+    python archive.py batch1.zip batch2.zip --verify
     python archive.py batch1.zip batch2.zip --output combined-archive.zip
+    python archive.py combined-archive.zip --verify
 
 The output must not already exist. The importer does not contact the network.
 
@@ -67,3 +70,6 @@ Observation is off on first use and is enabled per tab. Explicit collection butt
 Do not upload your private archives, browser profiles, HAR files, logs or screenshots to any public repository or issue.
 
 This project is an independent utility, not affiliated with Anthropic. Claude is a trademark of Anthropic. Original implementation under the [MIT License](LICENSE). [Research and attribution](THIRD_PARTY_NOTICES.md).
+
+
+[Research and trade-offs](docs/RESEARCH.md) · [Release preparation](docs/RELEASING.md). The strict ZIP verifier checks exact member hashes, not account completeness or authenticated origin. Legacy archives without manifests may be imported but cannot pass strict verification.
