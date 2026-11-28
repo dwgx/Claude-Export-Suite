@@ -1,0 +1,23 @@
+name: Offline verification
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -B tools/check_release.py --source
+      - run: node --check dist/claude-export-suite.user.js
+      - run: node --test tests/test_core.cjs tests/test_collector.cjs tests/test_views.cjs
+      - run: python -B -m unittest discover -s tests -p 'test*archive.py' -v
+      - run: python -B tools/build_site.py

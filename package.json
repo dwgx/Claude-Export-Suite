@@ -1,0 +1,15 @@
+{
+  "name": "claude-export-suite",
+  "version": "0.5.0",
+  "private": true,
+  "description": "Independent local archive utility for observed Claude web content",
+  "license": "MIT",
+  "engines": {"node": ">=22"},
+  "scripts": {
+    "build": "python -B tools/build.py",
+    "test": "node --test tests/test_core.cjs tests/test_collector.cjs tests/test_views.cjs",
+    "test:archive": "python -B -m unittest discover -s tests -p 'test*archive.py' -v",
+    "check:release": "python -B tools/check_release.py",
+    "fixture": "python -B -u fixtures/server.py --port 8769"
+  }
+}

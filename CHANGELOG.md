@@ -1,0 +1,23 @@
+# Changelog
+
+## 0.5.0 — preview
+
+- Moveable floating download control, separate advanced settings and history, four browser export formats.
+- Per-tab opt-in observation and authentication-page exclusion.
+- Direct ZIP reading view, JSONL, bounded verified asset extraction and member hashes.
+- Explicit multi-batch selection with retained source identity and prior dependencies.
+- Capture-time digest for completed observed fetch/XHR bodies, export-time digest verification, corruption disposition.
+- Projection and consent, integrity, format and batch-selection regressions.
+- Source-only local release gate, MIT license, contributor and archive protocol documentation, static Pages build preparation.
+
+Real-account installation and coverage acceptance are still pending.
+
+## 0.4.0 — preview
+
+- Compact userscript panel; native accessible styled controls, collapsible advanced options.
+- Additive resume budget; Windows archive test cleanup ordering fixed.
+- Local Edge synthetic fixture verified cross-refresh dependencies and five asset references.
+
+## 0.3.0 — preview
+
+- Unified product-family collector, durable bounded read queue, raw capture archive, cross-product offline projections.
