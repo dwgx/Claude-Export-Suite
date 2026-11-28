@@ -25,3 +25,8 @@ Implemented: zero-observation bootstrap on reviewed Duet/Code catalogues, explic
 Next: a content-addressed, account/workspace-bound incremental ledger should store message revisions and separate attachment dispositions. It must not skip a conversation solely by timestamp, or claim persistence just because a download was requested. A portable receipt must be reconstructed from verified archive bytes, not copied from an untrusted completion flag. Test altered timestamps, deleted records, ID collisions, missing asset bodies, permission changes, partial stream and schema drift before shipping this feature.
 
 中文结论：先把「来源真实、数据完整性、可读性、后续增量」分别核验。成熟导出器的目录筛选和增量账本值得借鉴，但没有真实账号身份和已保存字节证据时不做自动跳过。研究支持设计原则，不替代实际浏览器、接口与用户场景测试。
+
+
+## v0.7 implementation boundary
+
+The local receipt index implements verified raw-response comparison rather than speculative timestamp-based cloud skipping. Explicitly scoped identical bytes can be recognized across runs, while unbound Code/Duet and asset observations retain independent identities. Future work: canonical per-conversation revision and attachment inventories, individual record selection with dependency closure, robust cross-tab sealed-run lifecycle and safe raw cache reclamation, and true delta archives with offline verified prior-file merging. Preserve independent source evidence and user-controlled groups.

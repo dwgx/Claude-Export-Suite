@@ -8,12 +8,15 @@ ROOT = Path(__file__).resolve().parents[1]
 core = (ROOT / 'src/core.cjs').read_text(encoding='utf-8')
 css = (ROOT / 'src/panel.css').read_text(encoding='utf-8')
 views = (ROOT / 'src/views.cjs').read_text(encoding='utf-8')
+catalog = (ROOT / 'src/catalog.cjs').read_text(encoding='utf-8')
 source = (ROOT / 'src/collector-base.user.js').read_text(encoding='utf-8')
 assert source.count('__SUITE_CORE__') == 1
 assert source.count('__PANEL_CSS__') == 1
 assert source.count('__SUITE_VIEWS__') == 1
+assert source.count('__SUITE_CATALOG__') == 1
 bundle = source.replace('__SUITE_CORE__', '(() => { const module = { exports: {} };\n' + core + '\nreturn module.exports; })()')
 bundle = bundle.replace('__SUITE_VIEWS__', '(() => { const module = { exports: {} };\n' + views + '\nreturn module.exports; })()')
+bundle = bundle.replace('__SUITE_CATALOG__', '(() => { const module = { exports: {} };\n' + catalog + '\nreturn module.exports; })()')
 bundle = bundle.replace('__PANEL_CSS__', json.dumps(css, ensure_ascii=False))
 assert '__SUITE_CORE__' not in bundle and '__PANEL_CSS__' not in bundle
 destination = ROOT / 'dist/claude-export-suite.user.js'

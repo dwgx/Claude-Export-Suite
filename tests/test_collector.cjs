@@ -215,7 +215,7 @@ function harness(fetchImpl, options = {}) {
     TextEncoder, TextDecoder, Uint8Array, ArrayBuffer, DataView, crypto: webcrypto, AbortController,
     MutationObserver: class { observe() {} },
     setTimeout(fn, delay) { const timer = setTimeout(fn, delay); if (delay >= 60000) timer.unref(); return timer; },
-    clearTimeout, btoa, console, Symbol, Reflect
+    clearTimeout, btoa, atob, console, Symbol, Reflect
   });
   let fixtureSource = source;
   for (const [name, value] of Object.entries(options.limits || {})) {
@@ -940,4 +940,67 @@ test('v0.6.1 XHR observes just its successful version and preserves native heade
   await jobStopped(h);
   assert.equal(calls.length,1);assert.equal(calls[0]['anthropic-version'],'2025-01-01');
   assert.ok(!JSON.stringify(captures(h)).includes('synthetic-only'));
+});
+
+
+test('v0.7 passive workspace evidence updates before any collect action; multiple choices stay explicit',async()=>{
+  const calls=[];
+  const h=harness(async(url)=>{calls.push(String(url));return responseFor(url,[{uuid:'org_fixture',name:'Synthetic workspace'}]);},{mount:true});
+  await mounted(h);
+  assert.equal(calls.length,0);
+  const org=h.control('组织');assert.equal(org.value,'');
+  await observe(h,'https://claude.ai/api/organizations');
+  await until(()=>org.value==='org_fixture');
+  assert.equal(calls.length,1);
+  // A new successful org-scoped source makes the initial auto choice ambiguous.
+  await observe(h,'https://claude.ai/api/organizations/org_other/chat_conversations/chat_fixture');
+  await until(()=>org.children.some(o=>o.value==='org_other'));
+  assert.equal(org.value,'');
+  assert.equal(calls.length,2);
+});
+test('v0.7 identify workspace explicitly reads just the organization directory',async()=>{
+  const calls=[];
+  const h=harness(async(url)=>{calls.push(String(url));return responseFor(url,[{uuid:'org_fixture',name:'Synthetic'}]);},{mount:true,consent:false});
+  await until(()=>h.select()?.children.length>0);
+  assert.equal(calls.length,0);
+  h.button('识别工作区').click();
+  await until(()=>h.control('组织').value==='org_fixture'&&h.status().includes('已读取当前页面工作区证据'));
+  assert.deepEqual(calls,['https://claude.ai/api/organizations']);
+});
+test('v0.7 prior ZIP verification and index clearing do not read network or delete cache bodies',async()=>{
+  const calls=[];
+  const h=harness(async(url)=>{calls.push(String(url));return responseFor(url,{data:[{id:'event_fixture',text:'synthetic history'}],next_cursor:null});},{mount:true});
+  await mounted(h);await observe(h,API);
+  h.button('导出所选批次').click();await until(()=>h.downloads.length===1);
+  await until(()=>!h.button('导出所选批次').disabled);
+  const file=h.downloads[0].blob,originalCount=captures(h).length;
+  h.indexedDB.reads.length=0;
+  const picker=h.control('选择旧归档 ZIP');picker.files=[file];picker.dispatchEvent({type:'change'});
+  await until(()=>h.status().includes('旧 ZIP 校验通过')&&!picker.disabled,8000);
+  assert.equal(calls.length,1);assert.equal(captures(h).length,originalCount);
+  assert.ok(!h.indexedDB.reads.some(r=>['chunks','snapshots'].includes(r.store)));
+  h.button('清除备份索引').click();
+  assert.ok(h.status().includes('再次点击'));
+  h.button('清除备份索引').click();
+  await until(()=>h.status().includes('已清除辅助备份索引'));
+  assert.equal(captures(h).length,originalCount);
+  assert.equal(calls.length,1);
+});
+test('v0.7 explicit custom product picker includes current reviewed roots, but no implicit mount collection',async()=>{
+  const calls=[];
+  const h=harness(async(url)=>{calls.push(String(url));const path=new URL(url).pathname;
+    return responseFor(url,path==='/api/organizations'?[{uuid:'org_fixture',name:'Synthetic'}]:{data:[],next_cursor:null});
+  },{mount:true,location:'https://claude.ai/duet?pane=tasks'});
+  await mounted(h);assert.equal(calls.length,0);
+  await observe(h,'https://claude.ai/api/organizations');
+  await until(()=>h.control('组织').value==='org_fixture');
+  const select=h.control('产品范围');select.value='custom';select.dispatchEvent({type:'change'});
+  assert.ok(h.control('更新产品 Chat').checked);
+  assert.ok(h.control('更新产品 Cloud sessions / Code').checked);
+  assert.ok(h.control('更新产品 Duet').checked);
+  h.button('读取已观察入口').click();
+  await until(()=>currentJob(h)?.queue.length===0&&!h.button('读取当前会话').disabled,15000);
+  const paths=calls.map(x=>new URL(x).pathname);
+  for(const path of ['/api/organizations/org_fixture/chat_conversations','/v1/code/sessions','/v1/code/channels'])assert.ok(paths.includes(path),path);
+  assert.ok(paths.every(p=>p.startsWith('/api/organizations')||p.startsWith('/v1/code/')));
 });

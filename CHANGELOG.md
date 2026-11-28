@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.0 — local archive manager preview
+
+- Detect current workspace evidence as responses arrive; separate explicit organization-directory lookup.
+- Custom multi-product collection from reviewed roots and current-page observations.
+- Metadata-only batch catalogue, product/session/date and backup-state filters, bounded smart selection.
+- Verify previously downloaded native ZIP members and raw response hashes before indexing exact byte versions. No timestamp-only cloud skipping.
+- Shared backup receipt index, independent tab selections, raw-cache safety preview and index-only clear.
+- Read/save and wait timing; reuse the assembled response buffer instead of concatenating twice.
+- Still a preview: cloud revision skipping, individual conversation slicing, verified raw cache reclamation and live all-product completeness are not implemented.
+
 ## 0.6.1 — live-account compatibility preview
 
 - Observe only a successful same-origin Code GET's non-secret API version in memory; use it for explicit reviewed Code routes. Do not guess a version, copy credentials, or persist the header.

@@ -45,3 +45,9 @@ No interpretation upgrades historical coverage from unverified to complete.
 ## v0.6 verification
 
 Run python archive.py batch.zip --verify to check the exact file member set and streaming SHA-256 values without extraction. A manifest-bearing capture is verified before merge; a legacy capture without a manifest may be imported with manifest_status absent. Valid hashes do not authenticate the provider or establish completeness. [中文协议](PROTOCOL.zh-CN.md).
+
+## v0.7 local backup index
+
+The original capture v1 and quick view v1 stay unchanged. Local verified-backup receipt v2 records archive SHA-256, verification time, exact run/capture/body signatures, and optional scoped equivalence SHA-256 values. A scoped equivalence digest covers explicit workspace, canonical URL, HTTP method/status, length and raw body SHA-256. The local index has no message bodies, plaintext URLs or credentials. Legacy receipt v1 is accepted without cross-run equivalence.
+
+The index is a user convenience and is not a signed attestation, file availability check, account-identity proof or deletion authorization. Browser native STORE ZIP verification is bounded and fails closed on unsupported structures, malformed manifests and byte mismatches. A fresh cloud collection remains a separate operation. Raw import/repack is performed offline using verified inputs.

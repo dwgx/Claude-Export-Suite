@@ -46,3 +46,8 @@ Explicit collection may start at reviewed catalogue paths on Duet or Code; no ne
 ### Live version compatibility (0.6.1)
 
 Only the exact non-secret anthropic-version date is observed in memory after a successful same-origin Code GET while observation is enabled. No other header value is collected or replayed. If the server reports the required version missing, the queue stops; enable observation and refresh before resuming. Conflicting observed versions stop active reads. The opaque resume_token in session responses is preserved but its continuation contract is not inferred. Actual account coverage remains unverified.
+
+
+## v0.7 local index boundaries
+
+Workspace discovery uses successful current-run scoped responses or a user-started organization-directory GET. Historical workspace hints are not promoted to current account identity. Explicit multi-product selection uses reviewed roots plus current observations. Backup index metadata is origin-local and bounded, and can be changed by same-origin code; it is never authoritative for cloud reads, raw deletion or access control. Import verifies a user-selected native ZIP without extraction, network access or execution. Raw cache reclamation remains disabled pending verified complete backup and cross-tab writer/dependency proof.

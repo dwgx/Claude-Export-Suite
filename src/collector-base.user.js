@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude Export Suite
 // @namespace    claude-export-suite
-// @version      0.6.1
+// @version      0.7.0
 // @description  Claude Chat / Cloud sessions / Duet / Projects / Artifacts / Scheduled 的统一私有归档工具。只读、原文保留、断点和缺口可检查。
 // @match        https://claude.ai/*
 // @grant        none
@@ -15,7 +15,8 @@
 
   const Core = __SUITE_CORE__;
   const Views = __SUITE_VIEWS__;
-  const VERSION = '0.6.1';
+  const Catalog = __SUITE_CATALOG__;
+  const VERSION = '0.7.0';
   const FORMAT = 'claude-export-suite-capture';
   const DB_NAME = 'claude-export-suite-v1';
   const MAX_CAPTURE_BYTES = 32 * 1024 * 1024;
@@ -128,7 +129,7 @@
 
   // Pure helpers are exported only in Node's offline test environment. No page global API.
   if (typeof module !== 'undefined' && module.exports && typeof window === 'undefined') {
-    module.exports = { allowedUrl, safeUrl, base64, concatBytes, crc32, makeZip, requestInfo, requestVersion, versionDate, VERSION, Core, Views, limits: { MAX_CAPTURE_BYTES, MAX_SESSION_BYTES, MAX_DOM_BYTES, MAX_EXPORT_BYTES } };
+    module.exports = { allowedUrl, safeUrl, base64, concatBytes, crc32, makeZip, requestInfo, requestVersion, versionDate, VERSION, Core, Views, Catalog, limits: { MAX_CAPTURE_BYTES, MAX_SESSION_BYTES, MAX_DOM_BYTES, MAX_EXPORT_BYTES } };
     return;
   }
   if (window.top !== window.self) return;
@@ -163,7 +164,7 @@
   }
   let databasePromise, panel, titleBox, statusBox, countBox, captureSwitch, exportButton, runSelect;
   let orgSelect, productSelect, readButton, currentButton, pauseButton, resumeButton, jobStatus, maxPagesInput, assetsInput, archivedInput;
-  const UI_EN = Object.freeze({"把你的 Claude 历史带走。": "Take your Claude history with you.", "Chat、Code、Duet、项目、作品与计划。私有归档，不上传。": "Chat, Code, Duet, projects, artifacts and schedules. Local archives, no uploads.", "全部产品（已发现）": "All discovered products", "未分类": "Unclassified", "未绑定组织（仅观察到的来源）": "No workspace bound (observed sources only)", "产品范围": "Products", "组织": "Workspace", "工作区": "Workspace", "高级设置": "Advanced", "每轮读取额度": "Requests per round", "读取额度预设": "Request budget presets", "本轮读取页数上限": "Request budget", "50 次": "50", "200 次": "200", "1,000 次": "1,000", "自定义": "Custom", "读取尝试（含重试，不含附件）；每次续作追加本轮额度，单任务累计最多 5,000 次。": "Attempts include retries, not assets. Resume adds this allowance, up to 5,000 per job.", "包含归档会话": "Include archived chats", "包含已观察到的归档筛选": "Include observed archive filters", "保存可读取的附件": "Save available attachments", "取回受支持的同源资产（其余引用列出缺口）": "Retrieve supported same-origin assets; report other references", "仅读取已发现的入口和受支持的同源资产。续作保留原任务的产品和附件设置。": "Reads reviewed/discovered routes and supported same-origin assets. Resume retains the original job options.", "记录当前页面": "Record visible page", "容量保护：单响应 32 MiB · 每批 64 MiB · 页面观察 8 MiB。达到上限先导出，再按断点续作。": "Limits: 32 MiB per response, 64 MiB per batch, 8 MiB DOM. Export before resuming.", "历史批次与续作": "History & resume", "导出批次": "Export batch", "批次": "Batch", "继续任务": "Resume job", "恢复所选批次断点": "Resume selected batch", "刷新列表": "Refresh list", "刷新批次列表": "Refresh batches", "历史批次不证明当前账号身份；续作前核对工作区。": "Historical batches do not prove the current account. Check workspace before resuming.", "合并多个本地批次": "Combine local batches", "取消合并选择": "Clear selection", "从最近 100 个批次中明确选择最多 40 个。可能含不同工作区；仅合并文件，不合并身份。": "Select up to 40 of the latest 100 batches. Different workspaces may be present; identities remain separate.", "Independent utility · 私有保存 · 仅限授权可读内容": "Independent utility · Local storage · Authorized content only", "导出格式": "Export format", "格式": "Format", "ZIP · 完整采集包（推荐）": "ZIP · Raw + reading views (recommended)", "Markdown · 阅读版": "Markdown · Reading view", "JSONL · AI 记录": "JSONL · AI records", "JSON · 原始采集": "JSON · Raw capture", "收集历史": "Collect history", "读取已观察入口": "Read discovered sources", "下载归档": "Download archive", "导出所选批次": "Download selected batches", "仅当前会话": "Current conversation", "读取当前会话": "Read current conversation", "暂停读取": "Pause reading", "暂停页面采集": "Pause observation", "开始页面采集": "Enable observation", "准备就绪 · 历史覆盖未核验": "Ready · Historical coverage unverified", "尚未观察到响应。可直接收集当前产品的已核对目录；或开启采集后刷新。": "No responses observed yet. Collect the reviewed catalogue for this product, or enable observation and refresh.", "尚未观察到响应。开启采集并刷新，或尝试读取当前会话。": "No responses observed yet. Enable observation and refresh, or try the current conversation.", "已保存页面请求不等于全部历史；导出时检查覆盖报告。": "Saved requests do not establish full history. Check coverage when exporting.", "正在保存本页加载的数据；历史覆盖尚未核验。": "Saving observed responses on this page; historical coverage unverified.", "页面采集尚未开启。可手动读取当前会话，或开启后浏览各产品。": "Observation is off. Read the current conversation or enable observation and visit product pages.", "本标签页采集已开启；刷新以观察初始请求。": "Observation enabled for this tab. Refresh to capture initial requests.", "已暂停页面的新请求采集；主动读取队列需单独暂停。": "New page observations paused. Pause an active read queue separately.", "Duet 当前线程不能由页面地址唯一识别；请使用收集历史。": "Duet thread is not uniquely identified by the page URL. Use Collect history.", "没有已发现的入口；开启页面采集后刷新或打开对应产品。": "No discovered source. Enable observation and refresh, or visit the target product.", "没有已观察到的可读取入口；请核对会话与工作区。": "No observed readable source. Check the conversation and workspace.", "正在按队列读取；每页保存后再推进断点。": "Reading queued sources; each page is saved before advancing.", "读取已停在断点；已保存部分可以导出。": "Reading paused at a checkpoint; saved data can be exported.", "本轮读取已结束；请查看缺口，账号历史完整性仍未核验。": "This round ended. Check gaps; account history remains unverified.", "正在检查所选批次大小…": "Checking selected batch sizes…", "已记录页面观察；DOM 不是原始会话全量。": "Visible page recorded. DOM is not a full conversation export.", "未选择合并批次": "No combined batches selected", "下载：当前批次": "Download: current batch", "准备就绪": "Ready", "正在收集": "Collecting", "已暂停 · 可续作": "Paused · resumable", "达到本轮读取额度": "Round budget reached", "服务限流 · 等待后续作": "Rate limited · wait to resume", "访问失效 · 停止读取": "Access denied · stopped", "读取受阻": "Blocked", "本地保存异常": "Local storage error", "已发现的读取队列结束": "Discovered queue exhausted", "读取结束 · 有缺口": "Finished · gaps remain", "Claude Export · 已暂停": "Claude Export · Paused", "Claude Export · 页面观察中": "Claude Export · Observing", "Claude Export · 观察暂停": "Claude Export · Observation paused", "Claude Export · 读取中": "Claude Export · Reading", "切换语言": "Language", "English / 中文": "English / 中文"});
+  const UI_EN = Object.freeze({"把你的 Claude 历史带走。": "Take your Claude history with you.", "Chat、Code、Duet、项目、作品与计划。私有归档，不上传。": "Chat, Code, Duet, projects, artifacts and schedules. Local archives, no uploads.", "全部产品（已发现）": "All discovered products", "未分类": "Unclassified", "未绑定组织（仅观察到的来源）": "No workspace bound (observed sources only)", "产品范围": "Products", "组织": "Workspace", "工作区": "Workspace", "高级设置": "Advanced", "每轮读取额度": "Requests per round", "读取额度预设": "Request budget presets", "本轮读取页数上限": "Request budget", "50 次": "50", "200 次": "200", "1,000 次": "1,000", "自定义": "Custom", "读取尝试（含重试，不含附件）；每次续作追加本轮额度，单任务累计最多 5,000 次。": "Attempts include retries, not assets. Resume adds this allowance, up to 5,000 per job.", "包含归档会话": "Include archived chats", "包含已观察到的归档筛选": "Include observed archive filters", "保存可读取的附件": "Save available attachments", "取回受支持的同源资产（其余引用列出缺口）": "Retrieve supported same-origin assets; report other references", "仅读取已发现的入口和受支持的同源资产。续作保留原任务的产品和附件设置。": "Reads reviewed/discovered routes and supported same-origin assets. Resume retains the original job options.", "记录当前页面": "Record visible page", "容量保护：单响应 32 MiB · 每批 64 MiB · 页面观察 8 MiB。达到上限先导出，再按断点续作。": "Limits: 32 MiB per response, 64 MiB per batch, 8 MiB DOM. Export before resuming.", "历史批次与续作": "History & resume", "导出批次": "Export batch", "批次": "Batch", "继续任务": "Resume job", "恢复所选批次断点": "Resume selected batch", "刷新列表": "Refresh list", "刷新批次列表": "Refresh batches", "历史批次不证明当前账号身份；续作前核对工作区。": "Historical batches do not prove the current account. Check workspace before resuming.", "合并多个本地批次": "Combine local batches", "取消合并选择": "Clear selection", "从最近 100 个批次中明确选择最多 40 个。可能含不同工作区；仅合并文件，不合并身份。": "Select up to 40 of the latest 100 batches. Different workspaces may be present; identities remain separate.", "Independent utility · 私有保存 · 仅限授权可读内容": "Independent utility · Local storage · Authorized content only", "导出格式": "Export format", "格式": "Format", "ZIP · 完整采集包（推荐）": "ZIP · Raw + reading views (recommended)", "Markdown · 阅读版": "Markdown · Reading view", "JSONL · AI 记录": "JSONL · AI records", "JSON · 原始采集": "JSON · Raw capture", "收集历史": "Collect history", "读取已观察入口": "Read discovered sources", "下载归档": "Download archive", "导出所选批次": "Download selected batches", "仅当前会话": "Current conversation", "读取当前会话": "Read current conversation", "暂停读取": "Pause reading", "暂停页面采集": "Pause observation", "开始页面采集": "Enable observation", "准备就绪 · 历史覆盖未核验": "Ready · Historical coverage unverified", "尚未观察到响应。可直接收集当前产品的已核对目录；或开启采集后刷新。": "No responses observed yet. Collect the reviewed catalogue for this product, or enable observation and refresh.", "尚未观察到响应。开启采集并刷新，或尝试读取当前会话。": "No responses observed yet. Enable observation and refresh, or try the current conversation.", "已保存页面请求不等于全部历史；导出时检查覆盖报告。": "Saved requests do not establish full history. Check coverage when exporting.", "正在保存本页加载的数据；历史覆盖尚未核验。": "Saving observed responses on this page; historical coverage unverified.", "页面采集尚未开启。可手动读取当前会话，或开启后浏览各产品。": "Observation is off. Read the current conversation or enable observation and visit product pages.", "本标签页采集已开启；刷新以观察初始请求。": "Observation enabled for this tab. Refresh to capture initial requests.", "已暂停页面的新请求采集；主动读取队列需单独暂停。": "New page observations paused. Pause an active read queue separately.", "Duet 当前线程不能由页面地址唯一识别；请使用收集历史。": "Duet thread is not uniquely identified by the page URL. Use Collect history.", "没有已发现的入口；开启页面采集后刷新或打开对应产品。": "No discovered source. Enable observation and refresh, or visit the target product.", "没有已观察到的可读取入口；请核对会话与工作区。": "No observed readable source. Check the conversation and workspace.", "正在按队列读取；每页保存后再推进断点。": "Reading queued sources; each page is saved before advancing.", "读取已停在断点；已保存部分可以导出。": "Reading paused at a checkpoint; saved data can be exported.", "本轮读取已结束；请查看缺口，账号历史完整性仍未核验。": "This round ended. Check gaps; account history remains unverified.", "正在检查所选批次大小…": "Checking selected batch sizes…", "已记录页面观察；DOM 不是原始会话全量。": "Visible page recorded. DOM is not a full conversation export.", "未选择合并批次": "No combined batches selected", "下载：当前批次": "Download: current batch", "准备就绪": "Ready", "正在收集": "Collecting", "已暂停 · 可续作": "Paused · resumable", "达到本轮读取额度": "Round budget reached", "服务限流 · 等待后续作": "Rate limited · wait to resume", "访问失效 · 停止读取": "Access denied · stopped", "读取受阻": "Blocked", "本地保存异常": "Local storage error", "已发现的读取队列结束": "Discovered queue exhausted", "读取结束 · 有缺口": "Finished · gaps remain", "Claude Export · 已暂停": "Claude Export · Paused", "Claude Export · 页面观察中": "Claude Export · Observing", "Claude Export · 观察暂停": "Claude Export · Observation paused", "Claude Export · 读取中": "Claude Export · Reading", "切换语言": "Language", "English / 中文": "English / 中文", "自选多个产品": "Choose multiple products", "识别工作区": "Identify workspace", "本地档案与智能选择": "Local library & smart selection", "筛选档案产品": "Filter archive products", "筛选备份状态": "Filter backup status", "全部产品": "All products", "全部备份状态": "All backup states", "有待备份字节": "Bytes not yet verified", "有未完整响应": "Incomplete responses", "响应字节曾校验": "Response bytes previously verified", "无响应": "No responses", "批次 / 会话 ID / 日期": "Batch / session ID / date", "搜索本地档案": "Search local library", "允许建议未绑定历史（请核对身份）": "Suggest unbound history (review identity)", "允许建议未绑定历史": "Suggest unbound history", "建议响应增量": "Suggest response changes", "建议全部符合项": "Suggest matching batches", "显示更多": "Show more", "旧归档校验与缓存": "Backup verification & cache", "选择旧归档 ZIP": "Choose prior backup ZIP", "清除备份索引": "Clear backup index", "尚未观察工作区，可单独识别；不需要先收集历史。": "No workspace observed. Identify it separately before collection.", "选择已下载的本工具原生 ZIP，核验实际成员和响应哈希；只保存索引，不把历史正文复制回缓存。": "Verify a downloaded native ZIP and its response hashes. Only index metadata is saved, not imported conversation bodies.", "原始缓存暂不自动删除：旧版本标签、断点和资产依赖可能仍引用它。清除索引不会删除任何正文。": "Raw cache is not automatically deleted: older tabs, checkpoints and assets may still depend on it. Clearing the index preserves all content.", "按产品、会话 ID、日期与响应备份状态筛选。选择的是完整批次，不是单个会话；混合批次保留全部来源。自动建议不会猜测不同账号归属。": "Filter by product, session ID, date and response backup status. Selections export whole batches, not individual sessions. Mixed batches retain every source. Suggestions never infer common account identity."});
   const LANGUAGE_KEY='claude-export-suite.language.v1';
   function getLanguage(){
     try{const saved=window.localStorage?.getItem(LANGUAGE_KEY)||window.sessionStorage?.getItem(LANGUAGE_KEY);
@@ -202,6 +203,109 @@
   let domQueue = Promise.resolve(), lastDomSignature = '';
   let budgetButtons = [], selectedRunHint, historicalDetails, advancedDetails, formatSelect, batchList, batchCount, discoveryHint;
   const combinedRuns=new Set();
+  const RECEIPT_KEY='claude-export-suite.verified-backups.v1';
+  const workspaceEvidence=new Map();
+  let timingInfo;let catalogRows=[],catalogRunRows=[],batchProduct,batchState,batchSearch,batchMore,unboundInput,receiptInfo,receiptFile,clearReceiptsButton,suggestButton,selectFilteredButton,cacheInfo,customProducts,workspaceInfo,identifyButton,productChecks=new Map(),catalogLimit=100,receiptBusy=false,clearArmed=false;
+  let memoryReceipts=[],receiptSerialized=null;
+  function backupStore(){try{return window.localStorage||window.sessionStorage||null;}catch(_){return null;}}
+  function loadReceipts(){
+    try{const storage=backupStore();if(!storage)return memoryReceipts;const raw=storage.getItem(RECEIPT_KEY)||'[]';if(raw!==receiptSerialized){memoryReceipts=Catalog.cleanReceipts(JSON.parse(raw));receiptSerialized=raw;}return memoryReceipts;}catch(_){return [];}
+  }
+  function saveReceipts(rows){
+    const valid=Catalog.cleanReceipts(rows),storage=backupStore();
+    const serialized=JSON.stringify(valid);if(storage)storage.setItem(RECEIPT_KEY,serialized);
+    receiptSerialized=serialized;memoryReceipts=valid;return valid;
+  }
+  function successfulRead(c){return c?.method==='GET'&&c.complete===true&&c.finished_at&&c.status>=200&&c.status<300&&!c.url_redacted;}
+  function noteWorkspace(meta,bytes){
+    if(!successfulRead(meta)||meta.run_id!==state.runId||authPage())return;
+    let changed=false;
+    try{
+      const org=Catalog.scopeOf(Core,meta);
+      if(org&&!workspaceEvidence.has(org)){workspaceEvidence.set(org,org);changed=true;}
+      if(Core.describeEndpoint(meta.url)?.kind==='organizations'&&bytes&&bytes.length<=2*1048576){
+        const payload=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+        const rows=Array.isArray(payload)?payload:Array.isArray(payload?.organizations)?payload.organizations:[];
+        for(const x of rows){
+          const id=Core.nativeId(x?.uuid||x?.id);
+          if(!id)continue;
+          const name=typeof x.name==='string'?x.name.slice(0,200):id;
+          if(workspaceEvidence.get(id)!==name){workspaceEvidence.set(id,name);changed=true;}
+        }
+      }
+      if(changed&&!state.jobRunning&&!state.preparing)refreshOrganizations([]);
+    }catch(_){/* Workspace hints never change capture validity. */}
+  }
+  async function identifyWorkspace(){
+    if(state.jobRunning||state.preparing||state.exporting||authPage())return;
+    state.preparing=true;state.lastNotice='正在识别工作区（仅目录读取）…';renderStatus();
+    try{
+      const result=await controlledRead(Core.ORIGIN+'/api/organizations');
+      if(result.status<200||result.status>=300)throw Error('工作区目录读取失败：HTTP '+result.status);
+      refreshOrganizations([]);
+      state.lastNotice=workspaceEvidence.size?'已读取当前页面工作区证据；多个工作区需手动选择。':'目录没有可识别工作区；请保持未绑定状态。';
+    }catch(e){state.lastNotice='工作区识别失败：'+String(e.message||e);}
+    finally{state.preparing=false;renderStatus();await refreshRunOptions().catch(()=>{});}
+  }
+  function chosenProducts(){
+    if(productSelect.value==='custom'){
+      const products=[...productChecks].filter(([,node])=>node.checked).map(([p])=>p);
+      if(!products.length)throw Error('至少选择一种产品');
+      return products;
+    }
+    return productSelect.value==='all'?Core.PRODUCTS:[productSelect.value];
+  }
+
+  async function readLocalCatalogue(){
+    const database=await db(),names=['runs','captures','snapshot_meta','issues'],limits=[2000,50000,50000,50000];
+    return new Promise((resolve,reject)=>{
+      const tx=database.transaction(names,'readonly'),requests=names.map((n,i)=>tx.objectStore(n).getAll(undefined,limits[i]+1));
+      tx.oncomplete=()=>{
+        (async()=>{
+          const rows=requests.map(r=>r.result||[]);
+          if(rows.some((r,i)=>r.length>limits[i]))throw Error('本地索引达到保护上限；仍可按单批次导出，请勿自动清理');
+          const receipts=loadReceipts(),keys=await Catalog.equivalentKeys(Core,rows[1],receipts,hashBytes);
+          return {runs:rows[0],rows:Catalog.catalogue(Core,...rows,receipts,keys)};
+        })().then(resolve,reject);
+      };
+      tx.onerror=tx.onabort=()=>reject(tx.error||Error('本地档案索引读取失败'));
+    });
+  }
+  function filteredCatalogue(){
+    return Catalog.filterRows(catalogRows,{product:batchProduct?.value||'all',query:batchSearch?.value||'',status:batchState?.value||'all'});
+  }
+  async function verifyBackupFile(file){
+    if(!file||receiptBusy||state.jobRunning||state.exporting||state.preparing)return;
+    if(file.size>Catalog.MAX_BACKUP_BYTES){state.lastNotice='旧 ZIP 超过浏览器校验上限；请使用离线 archive.py --verify。';renderStatus();return;}
+    receiptBusy=true;state.lastNotice='正在校验所选旧 ZIP（不导入正文）…';renderStatus();
+    try{
+      const verified=await Catalog.verifyBackup(new Uint8Array(await file.arrayBuffer()),hashBytes,Core);
+      saveReceipts([verified.receipt,...loadReceipts()]);
+      state.lastNotice='旧 ZIP 校验通过：'+verified.members_verified+' 个成员，'+verified.responses_verified+' 个响应字节版本。仅保存校验索引。';
+      await refreshRunOptions();
+    }catch(e){state.lastNotice='旧 ZIP 未纳入索引：'+String(e.message||e);}
+    finally{receiptBusy=false;if(receiptFile)receiptFile.value='';renderStatus();}
+  }
+  async function applySuggestion(changedOnly){
+    if(state.jobRunning||state.exporting||state.preparing||receiptBusy)return;
+    const scope=orgSelect.value||null,includeUnbound=!!unboundInput?.checked;
+    state.preparing=true;state.lastNotice='正在刷新本地档案索引…';renderStatus();
+    try{const fresh=await readLocalCatalogue();catalogRows=fresh.rows;catalogRunRows=fresh.runs;}
+    catch(error){state.lastNotice='建议未生成：'+String(error.message||error);state.preparing=false;renderStatus();return;}
+    state.preparing=false;
+    const result=Catalog.suggest(filteredCatalogue(),{currentRun:state.runId,scope,includeUnbound,changedOnly});
+    if(!result.selected.length){state.lastNotice='没有符合条件的可自动选择批次；可手动勾选，未绑定历史不会静默合并。';refreshBatchList(catalogRows);renderStatus();return;}
+    combinedRuns.clear();for(const id of result.selected)combinedRuns.add(id);
+    state.lastNotice='已建议 '+result.selected.length+' 个批次；身份未匹配 '+result.excluded.identity+'，已验证字节 '+result.excluded.covered+'，预算外 '+result.excluded.budget+'。请核对后下载。';
+    refreshBatchList(catalogRows);renderStatus();
+  }
+  function clearBackupIndex(){
+    if(state.jobRunning||state.exporting||receiptBusy)return;
+    if(!clearArmed){clearArmed=true;state.lastNotice='再次点击清除备份索引才会执行；不会删除原始响应、任务、附件或已下载文件。';renderStatus();return;}
+    try{saveReceipts([]);clearArmed=false;state.lastNotice='已清除辅助备份索引；原始数据保留。';refreshRunOptions().catch(()=>{});}
+    catch(e){state.lastNotice='索引清除失败：'+String(e.message||e);}
+    renderStatus();
+  }
 
   function issue(code, message, extra) {
     if (state.issues.length >= 500) return;
@@ -421,10 +525,6 @@
       }
       let body = null;
       try { body = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(result.bytes)); } catch (_) { /* raw is retained; core reports the schema failure */ }
-      if (Core.describeEndpoint(url)?.kind === 'organizations' && Array.isArray(body)) {
-        state.organizations = body.filter(x => x && Core.nativeId(x.uuid || x.id)).map(x => ({ id:x.uuid || x.id, name:String(x.name || x.uuid || x.id) }));
-        refreshOrganizations([]);
-      }
       return { captureId:result.meta.id, url:response.url || url, status:response.status, complete:result.meta.complete, persisted:result.persisted, body, retryAfter:response.headers.get('retry-after') };
     } catch (error) {
       if (!record.meta.finished_at) await failCapture(record, error.name === 'AbortError'?'request_aborted':error.code || 'request_failed', '读取未完成；已保留断点和可用原文。');
@@ -444,19 +544,26 @@
   }
 
   function refreshOrganizations(captures, historicalScope = null) {
-    if (!orgSelect) return;
-    const known = new Map((state.organizations || []).map(x => [x.id,x.name]));
-    for (const c of captures) { const org = Core.describeEndpoint(c.url)?.org_id; if(org) known.set(org,known.get(org)||org); }
-    const previous = orgSelect.value || state.selectedOrg;
-    orgSelect.replaceChildren();
-    const empty = document.createElement('option'); empty.value=''; localText(empty,'未绑定组织（仅观察到的来源）'); orgSelect.appendChild(empty);
-    for(const [id,name] of known) { const option=document.createElement('option');option.value=id;option.textContent=name;orgSelect.appendChild(option); }
-    if (historicalScope && Core.nativeId(historicalScope) && !known.has(historicalScope)) {
-      const option=document.createElement('option'); option.value=historicalScope;
-      localText(option,'历史断点：'+historicalScope+'（当前账号身份未核验）'); orgSelect.appendChild(option);
+    if(!orgSelect)return;
+    const known=new Map(workspaceEvidence);
+    for(const c of captures||[]){
+      if(c.run_id!==state.runId||!successfulRead(c))continue;
+      const org=Catalog.scopeOf(Core,c);if(org)known.set(org,known.get(org)||org);
     }
-    orgSelect.value = previous && (known.has(previous) || previous===historicalScope) ? previous : known.size===1 ? [...known.keys()][0] : '';
-    state.selectedOrg = orgSelect.value || null;
+    for(const [id,name] of known)workspaceEvidence.set(id,name);
+    const previous=orgSelect.value||state.selectedOrg;
+    const explicit=state.orgChoiceExplicit||!!(previous&&previous!==state.autoOrg);
+    orgSelect.replaceChildren();
+    const empty=document.createElement('option');empty.value='';localText(empty,'未绑定组织（仅观察到的来源）');orgSelect.appendChild(empty);
+    for(const [id,name] of known){const option=document.createElement('option');option.value=id;option.textContent=name;orgSelect.appendChild(option);}
+    if(historicalScope&&Core.nativeId(historicalScope)&&!known.has(historicalScope)){
+      const option=document.createElement('option');option.value=historicalScope;localText(option,'历史断点：'+historicalScope+'（当前账号身份未核验）');orgSelect.appendChild(option);
+    }
+    const preferred=explicit?(previous&&(known.has(previous)||previous===historicalScope)?previous:''):known.size===1?[...known.keys()][0]:'';
+    orgSelect.value=preferred;state.selectedOrg=preferred||null;
+    state.autoOrg=explicit?null:preferred||null;
+    state.orgChoiceExplicit=!!explicit;
+    renderStatus();
   }
 
   async function selectedRunContext() {
@@ -471,14 +578,16 @@
   async function executeJob(job) {
     if(state.jobRunning) return;
     state.jobRunning = true; state.jobController = new AbortController(); state.job = job;
+    const metrics=state.metrics={started:Date.now(),read:0,wait:0,finished:null};
+    const timed=(kind,fn)=>async(...args)=>{const at=Date.now();try{return await fn(...args);}finally{metrics[kind]+=Date.now()-at;}};
     state.lastNotice = '正在按队列读取；每页保存后再推进断点。'; renderStatus();
     try {
-      await Core.runJob(job, { read:controlledRead, checkpoint:checkpointJob, asset:(asset,opts)=>controlledRead(asset.source_url,opts,asset), verifyReceipt,
-        scope:state.selectedOrg, signal:state.jobController.signal, sleep:sleepReadable });
+      await Core.runJob(job,{read:timed('read',controlledRead),checkpoint:checkpointJob,asset:timed('read',(asset,opts)=>controlledRead(asset.source_url,opts,asset)),verifyReceipt,
+        scope:state.selectedOrg,signal:state.jobController.signal,sleep:timed('wait',sleepReadable)});
       state.job = job;
       state.lastNotice = job.queue.length ? '读取已停在断点；已保存部分可以导出。' : '本轮读取已结束；请查看缺口，账号历史完整性仍未核验。';
     } catch(error) { state.lastNotice='读取停止：'+String(error.message||error); issue(error.code||'job_failed',state.lastNotice); }
-    finally { state.jobRunning=false; state.jobController=null; renderStatus(); await refreshRunOptions().catch(()=>{}); }
+    finally { metrics.finished=Date.now();state.jobRunning=false;state.jobController=null;refreshOrganizations([]);renderStatus();await refreshRunOptions().catch(()=>{}); }
   }
 
   function requestedBudget() {
@@ -488,15 +597,23 @@
   }
 
   async function startReading(currentOnly) {
-    if(state.jobRunning || authPage()) return;
+    if(state.jobRunning||state.preparing||state.exporting||authPage())return;
+    let budget;
+    try{budget=requestedBudget();}catch(error){state.lastNotice=String(error.message||error);renderStatus();return;}
+    state.preparing=true;state.lastNotice='正在准备读取范围…';renderStatus();
     try {
       const captures = await runCaptures(state.runId); refreshOrganizations(captures);
       state.selectedOrg = orgSelect.value || null;
       const selectedProduct = productSelect.value || 'all';
       const scoped = captures.filter(c => !state.selectedOrg || !Core.describeEndpoint(c.url)?.org_id || Core.describeEndpoint(c.url).org_id===state.selectedOrg);
-      const products = selectedProduct==='all' ? Core.PRODUCTS : [selectedProduct];
-      let seeds = Core.seedsFromObserved(currentOnly ? [] : scoped,location.href,state.selectedOrg,{ currentPage:currentOnly, products, includeArchived:archivedInput.checked });
-      if (!currentOnly && !seeds.length) seeds=Core.bootstrapSeeds(location.href,products,state.selectedOrg);
+      const products=chosenProducts();
+      let missing=[];
+      let seeds=Core.seedsFromObserved(currentOnly?[]:scoped,location.href,state.selectedOrg,{currentPage:currentOnly,products,includeArchived:archivedInput.checked});
+      if(!currentOnly&&selectedProduct==='custom'){
+        const plan=Catalog.updateSeeds(Core,scoped,location.href,products,state.selectedOrg,archivedInput.checked);
+        seeds=plan.seeds;missing=plan.missing;
+      }
+      if(!currentOnly&&!seeds.length)seeds=Core.bootstrapSeeds(location.href,products,state.selectedOrg);
       if(!seeds.length){
         if(currentOnly&&Core.pageProduct(location.href)==='duet'){
           state.lastNotice='Duet 当前线程不能由页面地址唯一识别；请使用收集历史。';
@@ -504,13 +621,18 @@
         }
         throw new Error(currentOnly?'没有已观察到的可读取入口；请核对会话与工作区。':'没有已发现的入口；开启页面采集后刷新或打开对应产品。');
       }
-      const job=Core.createJob(seeds,{ id:uid(),scope:state.selectedOrg,maxPages:requestedBudget(),downloadAssets:assetsInput.checked,followDetails:true,products });
-      job.local_run_id=state.runId; await executeJob(job);
-    } catch(error) { state.lastNotice=String(error.message||error);renderStatus(); }
+      const job=Core.createJob(seeds,{ id:uid(),scope:state.selectedOrg,maxPages:budget,downloadAssets:assetsInput.checked,followDetails:true,products });
+      if(missing.length){job.issues.push({code:'selected_product_source_missing',message:'所选产品尚无已识别入口：'+missing.join(', '),severity:'partial'});job.coverage='partial';}
+      job.local_run_id=state.runId;state.preparing=false;await executeJob(job);
+    }catch(error){state.lastNotice=String(error.message||error);renderStatus();}
+    finally{state.preparing=false;renderStatus();}
   }
 
   async function resumeReading() {
-    if(state.jobRunning || authPage()) return;
+    if(state.jobRunning||state.preparing||state.exporting||authPage())return;
+    let allowance;
+    try{allowance=requestedBudget();}catch(error){state.lastNotice=String(error.message||error);renderStatus();return;}
+    state.preparing=true;state.lastNotice='正在检查续作断点…';renderStatus();
     try {
       const run=await readRow('runs',runSelect.value || state.runId);
       if(!run?.job) throw new Error('所选批次没有读取断点');
@@ -519,12 +641,12 @@
       if (job.scope && !state.selectedOrg) { await selectedRunContext(); return; }
       if(job.issues.some(i=>i.code==='api_version_required')&&(!learnedCodeVersion||codeVersionConflict))
         throw new Error('尚无已确认的 API 版本；开启观察并刷新当前页面后再继续。');
-      const allowance = requestedBudget();
       if (job.read_count >= 5000 && job.queue.length) throw new Error('此任务已达到 5,000 次累计读取保护上限；请先导出已有数据。不能通过恢复绕过保护。');
       job.options.maxPages = Math.min(5000, job.read_count + allowance);
-      job.resumed_from_run=run.id;job.local_run_id=state.runId;
+      job.resumed_from_run=run.id;job.local_run_id=state.runId;state.preparing=false;
       await executeJob(job);
     } catch(error) { state.lastNotice='无法恢复：'+String(error.message||error);renderStatus(); }
+    finally{state.preparing=false;renderStatus();}
   }
 
   async function listRuns() {
@@ -658,7 +780,7 @@
   }
 
   async function recordFetch(record, response, collect = false) {
-    const meta = record.meta, parts = collect ? [] : null; let reader, persisted = false;
+    const meta = record.meta, parts = collect ? [] : null; let reader, persisted = false, completedBytes=null;
     try {
       if (!await record.initialWrite) throw new Error('存储不可用，响应未采集');
       meta.status = response.status; meta.response_received_at = now(); meta.phase = 'reading_response';
@@ -679,14 +801,15 @@
           }
         }
       }
-      if (meta.complete) meta.sha256 = await hashBytes(parts ? concatBytes(parts) : (await savedCaptureBytes(meta.id)).bytes);
+      if (meta.complete) {completedBytes=parts?concatBytes(parts):(await savedCaptureBytes(meta.id)).bytes;meta.sha256=await hashBytes(completedBytes);}
     } catch (error) {
       meta.error = String(error && error.message || error); meta.complete = false;
       if (reader) { try { reader.cancel().catch(() => {}); } catch (_) {} }
       if (/quota|storage|存储/i.test(meta.error)) storageFailure(error);
       issue('capture_incomplete', '有响应未保存完整；详见导出清单。', { capture_id: meta.id, error: meta.error });
     } finally { persisted = await finishCapture(record); }
-    return { meta, bytes: parts ? concatBytes(parts) : null, persisted };
+    if(persisted)noteWorkspace(meta,completedBytes);
+    return { meta, bytes: parts ? completedBytes||concatBytes(parts) : null, persisted };
   }
 
   const originalFetch = window.fetch;
@@ -753,7 +876,7 @@
     return frozen;
   }
   async function recordXhr(record, frozen) {
-    const meta = record.meta;
+    const meta = record.meta;let completedBytes=null;
     try {
       if (!await record.initialWrite) throw new Error('存储不可用，响应未采集');
       meta.status = frozen.status; meta.response_received_at = now(); meta.phase = 'reading_response'; meta.content_type = frozen.contentType;
@@ -780,13 +903,13 @@
       if (frozen.truncated) throw new Error('size_limit：XHR 响应超过单响应上限，仅保存了明确标记的部分');
       meta.complete = frozen.status > 0;
       if (!meta.complete) throw new Error('xhr_ended_without_response');
-      meta.sha256 = await hashBytes((await savedCaptureBytes(meta.id)).bytes);
+      completedBytes=(await savedCaptureBytes(meta.id)).bytes;meta.sha256=await hashBytes(completedBytes);
     } catch (error) {
       meta.error = String(error && error.message || error); meta.complete = false;
       if (/quota|storage|存储/i.test(meta.error)) storageFailure(error);
       if (meta.error.startsWith('xhr_response_type_unavailable')) meta.body_representation = 'unavailable; JSON reserialization is intentionally avoided';
       issue(meta.error === 'redirect_out_of_scope' ? 'redirect_out_of_scope' : 'capture_incomplete', 'XHR 响应未完整保存；未重放请求。', { capture_id: meta.id, error: meta.error });
-    } finally { await finishCapture(record); }
+    } finally { if(await finishCapture(record))noteWorkspace(meta,completedBytes); }
   }
   function wrappedSend() {
     let binding;
@@ -855,7 +978,7 @@
 
   function saveDom(force) {
     const work = domQueue.then(async () => {
-      if (authPage()) { state.recording=false;setObservation(false);return {saved:false,reason:'auth_page'}; }
+      if (authPage()) { state.recording=false;setObservation(false);workspaceEvidence.clear();state.selectedOrg=null;state.autoOrg=null;state.orgChoiceExplicit=false;if(orgSelect){orgSelect.value='';refreshOrganizations([]);}return {saved:false,reason:'auth_page'}; }
       if (state.storageFailed) return { saved: false, reason: 'storage' };
       if (!state.recording && !force) return { saved: false, reason: 'paused' };
       if (state.domLimited) { state.lastNotice = '页面观察已达到本批次 8 MiB 上限；旧数据保留，覆盖有缺口。'; renderStatus(); return { saved: false, reason: 'limit' }; }
@@ -886,42 +1009,59 @@
   }
 
   async function refreshRunOptions() {
-    const runs = await listRuns();
-    if (!runSelect) return;
-    const selected = runSelect.value || state.runId;
+    let runs,rows;
+    try{const result=await readLocalCatalogue();runs=result.runs;rows=result.rows;}
+    catch(error){runs=await listRuns();rows=[];state.lastNotice=String(error.message||error)+'；手动单批次仍可用。';}
+    if(!runSelect)return;
+    const selected=runSelect.value||state.runId;
+    catalogRunRows=runs;catalogRows=rows;
     runSelect.replaceChildren();
-    for (const run of runs.sort((a, b) => String(b.started_at || '').localeCompare(String(a.started_at || '')))) {
-      const option = document.createElement('option'); option.value = run.id;
-      const date = run.started_at ? new Date(run.started_at).toLocaleString() : '时间未归属';
-      localText(option,(run.id === state.runId ? '当前 · ' : '历史 · ') + date + ' · ' + run.id.slice(0, 8));
+    for(const run of runs.sort((a,b)=>String(b.started_at||'').localeCompare(String(a.started_at||'')))){
+      const option=document.createElement('option');option.value=run.id;
+      const date=run.started_at?new Date(run.started_at).toLocaleString():'时间未归属';
+      localText(option,(run.id===state.runId?'当前 · ':'历史 · ')+date+' · '+run.id.slice(0,8));
       runSelect.appendChild(option);
     }
-    runSelect.value = runs.some(run => run.id === selected) ? selected : state.runId;
-    refreshBatchList(runs);renderStatus();
+    runSelect.value=runs.some(run=>run.id===selected)?selected:state.runId;
+    for(const id of [...combinedRuns])if(!runs.some(r=>r.id===id))combinedRuns.delete(id);
+    refreshBatchList(rows);renderStatus();
   }
 
-  function refreshBatchList(runs) {
+  function refreshBatchList(rows) {
     if(!batchList)return;
-    const shown=runs.slice(0,100);
-    for(const id of [...combinedRuns])if(!shown.some(r=>r.id===id))combinedRuns.delete(id);
+    const filtered=filteredCatalogue(),shown=filtered.slice(0,catalogLimit);
     batchList.replaceChildren();
     for(const run of shown){
       const label=document.createElement('label');label.className='batch-option';
       const input=document.createElement('input');input.type='checkbox';input.checked=combinedRuns.has(run.id);
       localAria(input,'选择批次 '+run.id);
-      const span=document.createElement('span');
-      localText(span,(run.id===state.runId?'当前':'历史')+' · '+(Core.pageProduct(run.page_url)||'unknown')+' · '+(run.started_at?new Date(run.started_at).toLocaleString():'时间未归属')+' · '+run.id.slice(0,8));
+      const body=document.createElement('div');body.className='batch-text';
+      const title=document.createElement('span'),meta=document.createElement('small');
+      const date=run.started_at?new Date(run.started_at).toLocaleString():'时间未归属';
+      const products=run.products.map(p=>PRODUCT_LABELS[p]||p).join(' / ');
+      localText(title,(run.id===state.runId?'当前 · ':'历史 · ')+products+' · '+date+' · '+run.id.slice(0,8));
+      const statuses={empty:'无响应',incomplete:'有未完整响应',new_or_changed:'有待备份字节',previously_verified_bytes:'响应字节曾校验'};
+      const scopeLabels={mixed:'多工作区',unbound:'未绑定',partially_bound:'部分绑定',scoped:'有工作区证据'};
+      localText(meta,run.responses+' 个响应 · '+(run.bytes/1048576).toFixed(1)+' MiB · '+(statuses[run.response_state]||run.response_state)+' · '+scopeLabels[run.scope_state]+(run.pending?' · 待续作 '+run.pending:''));
+      meta.setAttribute('title',run.sessions.length+' identified session IDs; '+run.equal_scoped+' scoped equivalent responses; not a complete catalogue');
+      body.append(title,meta);
       input.addEventListener('change',()=>{
         if(input.checked&&combinedRuns.size>=40){input.checked=false;state.lastNotice='最多合并 40 个批次；请分组保存。';}
         else if(input.checked)combinedRuns.add(run.id);else combinedRuns.delete(run.id);
         renderStatus();
       });
-      label.append(input,span);batchList.appendChild(label);
+      label.append(input,body);batchList.appendChild(label);
+    }
+    if(batchMore){batchMore.hidden=filtered.length<=catalogLimit;putText(batchMore,'显示更多（'+shown.length+'/'+filtered.length+'）');}
+    if(cacheInfo){
+      const bytes=rows.reduce((n,r)=>n+r.bytes,0),protectedCount=rows.filter(r=>r.pending||r.dependencies.length||r.incomplete).length;
+      putText(cacheInfo,'本地索引：'+rows.length+' 批次 · '+(bytes/1048576).toFixed(1)+' MiB 响应/页面元数据 · '+protectedCount+' 个有断点或依赖/缺口。估算不含浏览器索引开销。');
     }
   }
 
   async function exportArchive() {
-    if (state.exporting || authPage()) return;
+    if(state.exporting||state.preparing||receiptBusy||authPage())return;
+    const packStarted=Date.now();
     const format = formatSelect?.value || 'zip';
     const runIds=combinedRuns.size?[...combinedRuns]:[runSelect&&runSelect.value||state.runId];
     const runId=runIds[0],multi=runIds.length>1, selected=new Set(runIds);
@@ -1004,7 +1144,7 @@
         }
         viewOmissions=view.coverage.omitted_records;
       }
-      state.lastNotice = '已发起 '+format.toUpperCase()+' 下载：'+captures.length+' 个请求，'+partial+' 个未完整保存。'+(viewOmissions?'阅读视图遗漏 '+viewOmissions+' 项；查看原始响应。':'')+(format==='md'||format==='jsonl'?'阅读视图非原始备份；建议同时保存 ZIP。':'历史完整性尚未核验。');
+      state.lastNotice = '已发起 '+format.toUpperCase()+' 下载：'+captures.length+' 个请求，'+partial+' 个未完整保存。打包 '+((Date.now()-packStarted)/1000).toFixed(1)+' 秒；文件落盘需自行确认。'+(viewOmissions?'阅读视图遗漏 '+viewOmissions+' 项；查看原始响应。':'')+(format==='md'||format==='jsonl'?'阅读视图非原始备份；建议同时保存 ZIP。':'历史完整性尚未核验。');
     } catch (error) { state.lastNotice = '导出失败：' + String(error && error.message || error); }
     finally { state.exporting = false; renderStatus(); }
   }
@@ -1039,24 +1179,35 @@
     }
     putText(captureSwitch, state.recording ? '暂停页面采集' : '开始页面采集');
     captureSwitch.setAttribute('aria-label',ui(state.recording?'暂停页面采集':'开始页面采集'));
-    captureSwitch.disabled = state.storageFailed;
-    exportButton.disabled = state.exporting;
+    const busy=state.jobRunning||state.preparing||state.exporting||receiptBusy;
+    captureSwitch.disabled=state.storageFailed;
+    exportButton.disabled=state.exporting||state.preparing||receiptBusy;
+    if(identifyButton)identifyButton.disabled=busy||state.storageFailed;
+    if(workspaceInfo)putText(workspaceInfo,workspaceEvidence.size?'当前页面已观察 '+workspaceEvidence.size+' 个工作区证据；历史批次不证明登录身份。':'尚未观察工作区，可单独识别；不需要先收集历史。');
+    if(customProducts)customProducts.hidden=productSelect.value!=='custom';
+    if(receiptInfo){const rs=loadReceipts();putText(receiptInfo,'已验证旧 ZIP 索引：'+rs.length+' 份 · '+rs.reduce((n,r)=>n+r.responses.length,0)+' 条响应凭证（可能重复；不保证文件仍存在）。');}
+    for(const node of [batchProduct,batchState,batchSearch,batchMore,unboundInput,receiptFile,clearReceiptsButton,suggestButton,selectFilteredButton])if(node)node.disabled=busy;
+    for(const node of productChecks.values())node.disabled=busy;
+    if(state.metrics&&timingInfo){
+      const m=state.metrics,elapsed=((m.finished||Date.now())-m.started)/1000;
+      putText(timingInfo,'耗时 '+elapsed.toFixed(1)+' s · 读取/保存 '+(m.read/1000).toFixed(1)+' s · 等待 '+(m.wait/1000).toFixed(1)+' s');
+    }
     if(formatSelect)formatSelect.disabled=state.exporting;
     if (runSelect) {
-      runSelect.disabled = state.exporting || state.jobRunning;
+      runSelect.disabled=busy;
       const history = runSelect.value && runSelect.value !== state.runId;
       const label = combinedRuns.size?'下载：已选择 '+combinedRuns.size+' 个本地批次':history ? '下载：所选历史批次 · ' + runSelect.value.slice(0,8) : '下载：当前批次';
       putText(selectedRunHint, label);
       putText(batchCount,combinedRuns.size?'已选择 '+combinedRuns.size+' 个批次':'未选择合并批次');
-      if(batchList)for(const label of batchList.children)if(label.children[0])label.children[0].disabled=state.exporting||state.jobRunning;
+      if(batchList)for(const label of batchList.children)if(label.children[0])label.children[0].disabled=busy;
     }
     if (readButton) {
-      readButton.disabled = currentButton.disabled = state.jobRunning || state.storageFailed;
+      readButton.disabled=currentButton.disabled=busy||state.storageFailed;
       pauseButton.disabled = !state.jobRunning;
       pauseButton.hidden = !state.jobRunning;
-      resumeButton.disabled = state.jobRunning || state.storageFailed || combinedRuns.size>0;
-      orgSelect.disabled = productSelect.disabled = maxPagesInput.disabled = assetsInput.disabled = archivedInput.disabled = state.jobRunning;
-      for (const b of budgetButtons) b.disabled = state.jobRunning;
+      resumeButton.disabled=busy||state.storageFailed||combinedRuns.size>0;
+      orgSelect.disabled=productSelect.disabled=maxPagesInput.disabled=assetsInput.disabled=archivedInput.disabled=busy;
+      for(const b of budgetButtons)b.disabled=busy;
       const job = state.job;
       if (job) {
         const label = STATUS_LABELS[job.status] || job.status;
@@ -1110,14 +1261,24 @@
     const fields=el('div','fields');
     productSelect=el('select');localAria(productSelect,'产品范围');
     option(productSelect,'all','全部产品（已发现）');
+    option(productSelect,'custom','自选多个产品');
     for(const [key,label] of Object.entries(PRODUCT_LABELS))option(productSelect,key,label);
     field(fields,'产品范围',productSelect,'ces-products');
     orgSelect=el('select');localAria(orgSelect,'组织');
     option(orgSelect,'','未绑定组织（仅观察到的来源）');
-    orgSelect.addEventListener('change',()=>{state.selectedOrg=orgSelect.value||null;});
+    orgSelect.addEventListener('change',()=>{state.selectedOrg=orgSelect.value||null;state.orgChoiceExplicit=true;state.autoOrg=null;renderStatus();});
     field(fields,'工作区',orgSelect,'ces-org');
     discoveryHint=el('p','description discovery-hint');
-    section.append(fields,discoveryHint);
+    customProducts=el('div','product-picker');
+    for(const [p,label] of Object.entries(PRODUCT_LABELS)){
+      if(p==='unknown')continue;
+      const node=check(customProducts,label,'更新产品 '+label);node.checked=['legacy_chat','cloud_sessions','duet'].includes(p);
+      productChecks.set(p,node);
+    }
+    workspaceInfo=el('small','workspace-info');
+    identifyButton=button('识别工作区',identifyWorkspace,'quiet');
+    const orgTools=el('nav','actions workspace-actions');orgTools.append(identifyButton);
+    section.append(fields,customProducts,workspaceInfo,orgTools,discoveryHint);
     productSelect.addEventListener('change',renderStatus);
     const card=el('div','job-card');jobStatus=el('p','job');statusBox=el('p','notice');statusBox.setAttribute('role','status');
     captureSwitch=button('',()=>{
@@ -1127,7 +1288,7 @@
       renderStatus();
     },'quiet');
     const observeActions=el('nav','actions observe-actions');observeActions.append(captureSwitch);
-    card.append(jobStatus,statusBox,observeActions);section.appendChild(card);
+    timingInfo=el('small','timing-info');card.append(jobStatus,statusBox,timingInfo,observeActions);section.appendChild(card);
 
     let advanced;
     [advancedDetails,advanced]=disclosure('高级设置');
@@ -1162,10 +1323,28 @@
     resumeButton=button('继续任务',resumeReading,'','恢复所选批次断点');
     const refresh=button('刷新列表',()=>refreshRunOptions().then(()=>runCaptures(state.runId)).then(refreshOrganizations).catch(error=>{state.lastNotice='读取本地批次失败：'+String(error);renderStatus();}),'','刷新批次列表');
     historyActions.append(resumeButton,refresh);history.append(historyActions,el('small',null,'历史批次不证明当前账号身份；续作前核对工作区。'));
-    const [combineDetails,combine]=disclosure('合并多个本地批次');
+    const [combineDetails,combine]=disclosure('本地档案与智能选择');
     batchCount=el('p','description');batchList=el('div','batch-list');
-    const clear=button('取消合并选择',()=>{combinedRuns.clear();for(const label of batchList.children)if(label.children[0])label.children[0].checked=false;renderStatus();},'quiet');
-    combine.append(el('small',null,'从最近 100 个批次中明确选择最多 40 个。可能含不同工作区；仅合并文件，不合并身份。'),batchCount,batchList,clear);
+    batchProduct=el('select');localAria(batchProduct,'筛选档案产品');option(batchProduct,'all','全部产品');
+    for(const [key,label] of Object.entries(PRODUCT_LABELS))option(batchProduct,key,label);
+    batchState=el('select');localAria(batchState,'筛选备份状态');
+    for(const [value,label] of [['all','全部备份状态'],['new_or_changed','有待备份字节'],['incomplete','有未完整响应'],['previously_verified_bytes','响应字节曾校验'],['empty','无响应']])option(batchState,value,label);
+    batchSearch=el('input');batchSearch.type='search';batchSearch.placeholder=ui('批次 / 会话 ID / 日期');localAria(batchSearch,'搜索本地档案');
+    for(const node of [batchProduct,batchState,batchSearch])node.addEventListener(node===batchSearch?'input':'change',()=>{catalogLimit=100;refreshBatchList(catalogRows);renderStatus();});
+    const filters=el('div','catalog-filters');filters.append(batchSearch,batchProduct,batchState);
+    unboundInput=check(combine,'允许建议未绑定历史（请核对身份）','允许建议未绑定历史');unboundInput.checked=false;
+    suggestButton=button('建议响应增量',()=>applySuggestion(true),'');
+    selectFilteredButton=button('建议全部符合项',()=>applySuggestion(false),'');
+    const smart=el('nav','actions');smart.append(suggestButton,selectFilteredButton);
+    const clear=button('取消合并选择',()=>{combinedRuns.clear();refreshBatchList(catalogRows);renderStatus();},'quiet');
+    batchMore=button('显示更多',()=>{catalogLimit+=100;refreshBatchList(catalogRows);renderStatus();},'quiet');
+    const [backupDetails,backup]=disclosure('旧归档校验与缓存');
+    receiptInfo=el('p','description');receiptFile=el('input');receiptFile.type='file';receiptFile.accept='.zip,application/zip';localAria(receiptFile,'选择旧归档 ZIP');
+    receiptFile.addEventListener('change',()=>{const file=receiptFile.files?.[0];if(file)verifyBackupFile(file);});
+    clearReceiptsButton=button('清除备份索引',clearBackupIndex,'quiet');
+    cacheInfo=el('p','description');
+    backup.append(receiptInfo,el('small',null,'选择已下载的本工具原生 ZIP，核验实际成员和响应哈希；只保存索引，不把历史正文复制回缓存。'),receiptFile,cacheInfo,clearReceiptsButton,el('small',null,'原始缓存暂不自动删除：旧版本标签、断点和资产依赖可能仍引用它。清除索引不会删除任何正文。'));
+    combine.append(el('small',null,'按产品、会话 ID、日期与响应备份状态筛选。选择的是完整批次，不是单个会话；混合批次保留全部来源。自动建议不会猜测不同账号归属。'),filters,smart,batchCount,batchList,batchMore,clear,backupDetails);
     history.appendChild(combineDetails);
     section.append(historicalDetails,el('p','fine','Independent utility · 私有保存 · 仅限授权可读内容'));
 
@@ -1217,6 +1396,7 @@
       details.addEventListener('toggle',place);window.addEventListener('resize',place);place();
     }
     refreshRunOptions().then(()=>runCaptures(state.runId)).then(rows=>{refreshOrganizations(rows);return saveDom(false);}).catch(()=>{});
+    window.addEventListener?.('storage',event=>{if(event.key===RECEIPT_KEY&&!state.jobRunning&&!state.exporting&&!state.preparing)refreshRunOptions().catch(()=>{});});
     let scheduled=false;const observer=new MutationObserver(()=>{if(scheduled)return;scheduled=true;setTimeout(()=>{scheduled=false;saveDom(false);},1200);});
     observer.observe(document.body,{childList:true,subtree:true,characterData:true});
   }

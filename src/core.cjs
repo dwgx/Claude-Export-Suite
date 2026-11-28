@@ -1,6 +1,6 @@
 'use strict';
 // Pure policy, discovery and durable queue logic. Transport owns network and storage.
-const VERSION = '0.6.1';
+const VERSION = '0.7.0';
 const ORIGIN = 'https://claude.ai';
 const PRODUCTS = ['legacy_chat', 'cloud_sessions', 'duet', 'projects', 'artifacts', 'scheduled', 'unknown'];
 const BAD_SEGMENT = /^(?:auth|oauth|login|logout|credentials?|secrets?|tokens?|settings|permissions?|members|accounts|syncs?|share|mark_read|composer_notices|presence|telemetry|rum|event_logging|track|marketplaces|execute|start|stop|cancel|delete|revoke|migration|run)$/i;

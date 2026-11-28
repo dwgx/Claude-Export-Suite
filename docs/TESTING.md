@@ -55,3 +55,7 @@ If schema or access differs, retain the raw response and mark the missing adapte
 ## v0.6 regression extensions
 
 Zero-observation Duet bootstrap, related Code session filtering, English controls, manifest exact-member verification, same-length corruption, legacy manifest absence and path collisions are explicit cases. Before release, additionally verify the portable and source ZIPs, bilingual site links, and actual account coverage.
+
+## v0.7 tests
+
+Run node --test tests/test_core.cjs tests/test_collector.cjs tests/test_views.cjs tests/test_catalog.cjs. New tests cover native ZIP/member/body validation, same-length corruption, exact scoped equivalence, foreign/unbound/asset separation, mixed scope rejection, bounded suggestions, explicit multi-product routes and missing product reporting. Browser harness checks pre-collection workspace identification, actual backup-file selection, index-only cleanup, and the custom product controls. Real-account all-product acceptance is still distinct.

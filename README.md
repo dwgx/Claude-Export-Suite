@@ -2,7 +2,7 @@
 
 A local-first userscript for archiving your Claude web history — Chat, cloud Code sessions, Duet, projects, artifacts and scheduled work.
 
-**v0.6.1 · Preview · Not published**
+**v0.7.0 · Preview · Not published**
 
 [简体中文](README.zh-CN.md) · [English guide](docs/USAGE.en.md) · [中文使用指南](docs/USAGE.zh-CN.md) · [Archive protocol](docs/PROTOCOL.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 

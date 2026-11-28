@@ -46,3 +46,16 @@ Archives are private, unencrypted, and may contain sensitive or hostile content.
 ### Live version compatibility (0.6.1)
 
 Only the exact non-secret anthropic-version date is observed in memory after a successful same-origin Code GET while observation is enabled. No other header value is collected or replayed. If the server reports the required version missing, the queue stops; enable observation and refresh before resuming. Conflicting observed versions stop active reads. The opaque resume_token in session responses is preserved but its continuation contract is not inferred. Actual account coverage remains unverified.
+
+
+## v0.7 Local archive manager
+
+Current workspace evidence is displayed as successful observed responses arrive; full history collection is not required. With observation disabled or no usable evidence, explicitly choose Identify workspace to read only the organization directory. Multiple workspaces require a user choice. Historical batches never establish current account identity.
+
+Choose multiple products for an explicit fresh collection of reviewed Chat, cloud Code and Duet catalogue roots plus applicable observed sources. Missing product entry points are reported rather than invented.
+
+Local library filters by product, session ID, date and response backup state. Selections are whole batches, not individually sliced conversations; mixed batches retain all their sources. Suggestions are bounded to 40 runs and an approximate 88 MiB raw budget, with the existing 96 MiB export preflight and dependency checks still authoritative. Other workspaces are excluded; unbound history requires explicit opt-in.
+
+Select an actual previously downloaded native STORE ZIP to verify the member set, member SHA-256 values, and each raw response body. The shared local receipt index stores fingerprints only, not conversation bodies. Equal response bytes across runs are recognized only with explicit matching workspace, canonical URL, status, and digest; assets, incomplete and unbound records remain independently attributed. A prior verification is not a guarantee that the file still exists. Response-change suggestions do not cover every DOM or task-metadata change, and never skip a fresh cloud read or authorize raw deletion.
+
+Old/new archive files can be verified and merged offline with archive.py. Browser verification supports the native uncompressed ZIP envelope; unsupported legacy formats remain separate. Per-conversation slicing, cross-account cloud revision skipping and raw cache reclamation are not implemented. Cache management displays an estimate and protects dependencies; the two-click clear action removes only the auxiliary receipt index. Timing separates read/persistence and wait, keeping existing bounded pacing and rate-limit handling.
