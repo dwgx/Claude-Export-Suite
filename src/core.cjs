@@ -1,6 +1,6 @@
 'use strict';
 // Pure policy, discovery and durable queue logic. Transport owns network and storage.
-const VERSION = '0.6.0';
+const VERSION = '0.6.1';
 const ORIGIN = 'https://claude.ai';
 const PRODUCTS = ['legacy_chat', 'cloud_sessions', 'duet', 'projects', 'artifacts', 'scheduled', 'unknown'];
 const BAD_SEGMENT = /^(?:auth|oauth|login|logout|credentials?|secrets?|tokens?|settings|permissions?|members|accounts|syncs?|share|mark_read|composer_notices|presence|telemetry|rum|event_logging|track|marketplaces|execute|start|stop|cancel|delete|revoke|migration|run)$/i;
@@ -279,6 +279,10 @@ function pagination(body,d,url,items,chain) {
     if (chain.urls.includes(nextUrl)||canonicalUrl(url)===nextUrl) fail('cursor_cycle','分页返回了已读取的 URL/cursor');
     return {next:nextUrl,terminal:null,state:'in_progress',warnings};
   }
+  // Live session lists can return an opaque resume_token. Its request-side
+  // parameter is not established. Keep the page and do not invent continuation.
+  if (object(body)&&own(body,'resume_token')&&body.resume_token!==null&&body.resume_token!=='')
+    return {next:null,terminal:'resume_token_contract_unknown',state:'unverified',warnings:['resume_token_contract_unknown',...warnings]};
   if (more.present&&!more.value) return {next:null,terminal:'has_more_false',state:'observed_terminal',warnings};
   if (cursor.present&&!hasCursor&&!(more.present&&more.value)) return {next:null,terminal:'null_or_empty_next_cursor',state:'observed_terminal',warnings};
   if (next.present&&!hasNext&&!(more.present&&more.value)) return {next:null,terminal:'null_or_empty_next_url',state:'observed_terminal',warnings};
@@ -329,6 +333,15 @@ function references(body,d,url,options={}) {
       issues.push({code:'project_conversations_outside_selection',source_pointer:pointer,severity:'unverified',message:'项目会话目录含 Chat 引用，当前产品选择不包含 Chat 详情'});
     if (d.kind==='sessions'&&id)
       add(ORIGIN+'/v1/code/sessions/'+id+'/events?limit=150&sort_order=asc','legacy_source_get',pointer);
+    if(d.product==='cloud_sessions'&&d.kind==='session'&&d.mode==='detail'&&nativeId(d.native_id)&&nativeId(x.response_shape?.id)===d.native_id)
+      add(ORIGIN+'/v1/code/sessions/'+d.native_id+'/events?limit=150&sort_order=asc','session_detail_identity',pointer+'/response_shape/id');
+    if(d.product==='duet'&&d.kind==='channels'&&d.mode==='detail'&&object(x.channel)&&nativeId(x.channel.id)===d.native_id){
+      const channel=x.channel;
+      for(const key of ['channel_session_id','overview_session_id'])if(nativeId(channel[key]))
+        add(ORIGIN+'/v1/code/sessions/'+channel[key]+'/events?limit=150&sort_order=asc','channel_session_reference',pointer+'/channel/'+key);
+      add(ORIGIN+'/v1/code/channels/'+d.native_id+'/messages','observed_content_template',pointer+'/channel/id');
+      add(ORIGIN+'/v1/code/aibo/channels/'+d.native_id+'/tasks','observed_content_template',pointer+'/channel/id');
+    }
     if(d.kind==='channels'&&d.product==='duet'&&id&&d.mode==='list'&&new URL(url).pathname==='/v1/code/channels'){
       add(ORIGIN+'/v1/code/channels/'+id+'/messages','observed_content_template',pointer);
       add(ORIGIN+'/v1/code/aibo/channels/'+id+'/tasks','observed_content_template',pointer);
@@ -621,6 +634,7 @@ async function runJob(job,io) {
       receipt.outcome=stop()||error.name==='AbortError'?'cancelled':'network_error';receipt.error=String(error.message||error);
       if (stop()||error.name==='AbortError') { await pause();return job; }
       if (['storage_failed','size_limit','checkpoint_failed','budget'].includes(error.code)) { job.status='storage_failed';note(job,error.code,receipt.error);await persist();return job; }
+      if (error.code==='api_version_conflict') { job.status='blocked';note(job,error.code,'观察到相互冲突的版本；刷新后重新观察，不猜测版本');await persist();return job; }
       if (item.attempt<job.options.maxRetries) {
         item.attempt++;await persist();
         if (!await waitUntil(now()+job.options.delayMs*item.attempt)) return job;
@@ -641,6 +655,11 @@ async function runJob(job,io) {
     Object.assign(receipt,{capture_id:response.captureId,status:response.status,complete_response:response.complete,persisted:true,outcome:'response'});
     if (stop()) { await pause();return job; }
     if (response.status===401||response.status===403) { job.status='auth_required';note(job,'access_denied','当前页面登录或权限不足；保留队列',{status:response.status});await persist();return job; }
+    if (response.status===400&&new URL(item.url).pathname.startsWith('/v1/code/')&&response.body?.error?.message==='anthropic-version: header is required') {
+      receipt.outcome='rejected';job.status='blocked';
+      note(job,'api_version_required','服务需要 API 版本。开启观察并刷新，取得成功页面请求的版本后再继续；不猜测、不重试探测。',{capture_id:receipt.capture_id});
+      await persist();return job;
+    }
     if (response.status===429||response.status===503) {
       const until=parseRetryAfter(response.retryAfter,now())??now()+Math.max(1000,job.options.delayMs*2**item.attempt);
       job.not_before=until;item.attempt=Math.min(item.attempt+1,job.options.maxRetries+1);

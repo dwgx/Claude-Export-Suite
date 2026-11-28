@@ -42,3 +42,7 @@ First-use passive observation is off. Opt-in is stored in sessionStorage for the
 ## v0.6 integrity and discovery
 
 Explicit collection may start at reviewed catalogue paths on Duet or Code; no network reads are initiated on mount. Linked sessions are followed only as part of selected product discovery. ZIP verification checks the exact file set and hashes but is not a signature. A malicious party that changes data and recomputes all hashes can still produce a valid package; keep trusted copies and verify provenance separately.
+
+### Live version compatibility (0.6.1)
+
+Only the exact non-secret anthropic-version date is observed in memory after a successful same-origin Code GET while observation is enabled. No other header value is collected or replayed. If the server reports the required version missing, the queue stops; enable observation and refresh before resuming. Conflicting observed versions stop active reads. The opaque resume_token in session responses is preserved but its continuation contract is not inferred. Actual account coverage remains unverified.

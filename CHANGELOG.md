@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1 — live-account compatibility preview
+
+- Observe only a successful same-origin Code GET's non-secret API version in memory; use it for explicit reviewed Code routes. Do not guess a version, copy credentials, or persist the header.
+- Stop on the observed missing-version HTTP 400; retain the queue and error response. Resume requires new successful version evidence.
+- Recognize wrapped channel/session identities and explicit channel/overview session links; preserve unknown opaque resume-token pagination as a gap.
+- Real-account end-to-end acceptance remains pending; not a release approval.
+
 ## 0.6.0 — release-candidate preview
 
 - Reviewed zero-observation Duet / Code catalogue bootstrap; linked Code events within Duet scope.

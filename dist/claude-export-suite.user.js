@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude Export Suite
 // @namespace    claude-export-suite
-// @version      0.6.0
+// @version      0.6.1
 // @description  Claude Chat / Cloud sessions / Duet / Projects / Artifacts / Scheduled 的统一私有归档工具。只读、原文保留、断点和缺口可检查。
 // @match        https://claude.ai/*
 // @grant        none
@@ -16,7 +16,7 @@
   const Core = (() => { const module = { exports: {} };
 'use strict';
 // Pure policy, discovery and durable queue logic. Transport owns network and storage.
-const VERSION = '0.6.0';
+const VERSION = '0.6.1';
 const ORIGIN = 'https://claude.ai';
 const PRODUCTS = ['legacy_chat', 'cloud_sessions', 'duet', 'projects', 'artifacts', 'scheduled', 'unknown'];
 const BAD_SEGMENT = /^(?:auth|oauth|login|logout|credentials?|secrets?|tokens?|settings|permissions?|members|accounts|syncs?|share|mark_read|composer_notices|presence|telemetry|rum|event_logging|track|marketplaces|execute|start|stop|cancel|delete|revoke|migration|run)$/i;
@@ -295,6 +295,10 @@ function pagination(body,d,url,items,chain) {
     if (chain.urls.includes(nextUrl)||canonicalUrl(url)===nextUrl) fail('cursor_cycle','分页返回了已读取的 URL/cursor');
     return {next:nextUrl,terminal:null,state:'in_progress',warnings};
   }
+  // Live session lists can return an opaque resume_token. Its request-side
+  // parameter is not established. Keep the page and do not invent continuation.
+  if (object(body)&&own(body,'resume_token')&&body.resume_token!==null&&body.resume_token!=='')
+    return {next:null,terminal:'resume_token_contract_unknown',state:'unverified',warnings:['resume_token_contract_unknown',...warnings]};
   if (more.present&&!more.value) return {next:null,terminal:'has_more_false',state:'observed_terminal',warnings};
   if (cursor.present&&!hasCursor&&!(more.present&&more.value)) return {next:null,terminal:'null_or_empty_next_cursor',state:'observed_terminal',warnings};
   if (next.present&&!hasNext&&!(more.present&&more.value)) return {next:null,terminal:'null_or_empty_next_url',state:'observed_terminal',warnings};
@@ -345,6 +349,15 @@ function references(body,d,url,options={}) {
       issues.push({code:'project_conversations_outside_selection',source_pointer:pointer,severity:'unverified',message:'项目会话目录含 Chat 引用，当前产品选择不包含 Chat 详情'});
     if (d.kind==='sessions'&&id)
       add(ORIGIN+'/v1/code/sessions/'+id+'/events?limit=150&sort_order=asc','legacy_source_get',pointer);
+    if(d.product==='cloud_sessions'&&d.kind==='session'&&d.mode==='detail'&&nativeId(d.native_id)&&nativeId(x.response_shape?.id)===d.native_id)
+      add(ORIGIN+'/v1/code/sessions/'+d.native_id+'/events?limit=150&sort_order=asc','session_detail_identity',pointer+'/response_shape/id');
+    if(d.product==='duet'&&d.kind==='channels'&&d.mode==='detail'&&object(x.channel)&&nativeId(x.channel.id)===d.native_id){
+      const channel=x.channel;
+      for(const key of ['channel_session_id','overview_session_id'])if(nativeId(channel[key]))
+        add(ORIGIN+'/v1/code/sessions/'+channel[key]+'/events?limit=150&sort_order=asc','channel_session_reference',pointer+'/channel/'+key);
+      add(ORIGIN+'/v1/code/channels/'+d.native_id+'/messages','observed_content_template',pointer+'/channel/id');
+      add(ORIGIN+'/v1/code/aibo/channels/'+d.native_id+'/tasks','observed_content_template',pointer+'/channel/id');
+    }
     if(d.kind==='channels'&&d.product==='duet'&&id&&d.mode==='list'&&new URL(url).pathname==='/v1/code/channels'){
       add(ORIGIN+'/v1/code/channels/'+id+'/messages','observed_content_template',pointer);
       add(ORIGIN+'/v1/code/aibo/channels/'+id+'/tasks','observed_content_template',pointer);
@@ -637,6 +650,7 @@ async function runJob(job,io) {
       receipt.outcome=stop()||error.name==='AbortError'?'cancelled':'network_error';receipt.error=String(error.message||error);
       if (stop()||error.name==='AbortError') { await pause();return job; }
       if (['storage_failed','size_limit','checkpoint_failed','budget'].includes(error.code)) { job.status='storage_failed';note(job,error.code,receipt.error);await persist();return job; }
+      if (error.code==='api_version_conflict') { job.status='blocked';note(job,error.code,'观察到相互冲突的版本；刷新后重新观察，不猜测版本');await persist();return job; }
       if (item.attempt<job.options.maxRetries) {
         item.attempt++;await persist();
         if (!await waitUntil(now()+job.options.delayMs*item.attempt)) return job;
@@ -657,6 +671,11 @@ async function runJob(job,io) {
     Object.assign(receipt,{capture_id:response.captureId,status:response.status,complete_response:response.complete,persisted:true,outcome:'response'});
     if (stop()) { await pause();return job; }
     if (response.status===401||response.status===403) { job.status='auth_required';note(job,'access_denied','当前页面登录或权限不足；保留队列',{status:response.status});await persist();return job; }
+    if (response.status===400&&new URL(item.url).pathname.startsWith('/v1/code/')&&response.body?.error?.message==='anthropic-version: header is required') {
+      receipt.outcome='rejected';job.status='blocked';
+      note(job,'api_version_required','服务需要 API 版本。开启观察并刷新，取得成功页面请求的版本后再继续；不猜测、不重试探测。',{capture_id:receipt.capture_id});
+      await persist();return job;
+    }
     if (response.status===429||response.status===503) {
       const until=parseRetryAfter(response.retryAfter,now())??now()+Math.max(1000,job.options.delayMs*2**item.attempt);
       job.not_before=until;item.attempt=Math.min(item.attempt+1,job.options.maxRetries+1);
@@ -835,7 +854,7 @@ function buildViews(bundle, bodies, options={}) {
 module.exports={buildViews,literal,splitPayload,MAX_VIEW_BYTES,MAX_ASSET_VIEW_BYTES};
 
 return module.exports; })();
-  const VERSION = '0.6.0';
+  const VERSION = '0.6.1';
   const FORMAT = 'claude-export-suite-capture';
   const DB_NAME = 'claude-export-suite-v1';
   const MAX_CAPTURE_BYTES = 32 * 1024 * 1024;
@@ -925,9 +944,30 @@ return module.exports; })();
     return { rawUrl: raw || '', method: String((init && init.method) || (input && input.method) || 'GET').toUpperCase() };
   }
 
+  // Inspect only the exact, non-secret API version field. Never enumerate or
+  // persist other header values, and never extract authorization material.
+  function versionDate(value) {
+    if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return null;
+    const t=Date.parse(value+'T00:00:00Z');
+    return Number.isFinite(t)&&new Date(t).toISOString().slice(0,10)===value?value:null;
+  }
+  function requestVersion(input,init) {
+    try{
+      const h=init&&init.headers!==undefined?init.headers:(typeof Request==='function'&&input instanceof Request?input.headers:null);
+      if(!h)return null;
+      if(typeof Headers==='function'&&h instanceof Headers)return versionDate(h.get('anthropic-version'));
+      const names=Array.isArray(h)?h.filter(pair=>Array.isArray(pair)&&typeof pair[0]==='string'&&pair[0].toLowerCase()==='anthropic-version'):Object.keys(h).filter(k=>k.toLowerCase()==='anthropic-version');
+      if(names.length!==1)return null;
+      return versionDate(Array.isArray(h)?names[0][1]:h[names[0]]);
+    }catch(_){return null;}
+  }
+  function codeReadRoute(url) {
+    return Core.isReadUrl(url)&&new URL(url,'https://claude.ai').pathname.startsWith('/v1/code/');
+  }
+
   // Pure helpers are exported only in Node's offline test environment. No page global API.
   if (typeof module !== 'undefined' && module.exports && typeof window === 'undefined') {
-    module.exports = { allowedUrl, safeUrl, base64, concatBytes, crc32, makeZip, requestInfo, VERSION, Core, Views, limits: { MAX_CAPTURE_BYTES, MAX_SESSION_BYTES, MAX_DOM_BYTES, MAX_EXPORT_BYTES } };
+    module.exports = { allowedUrl, safeUrl, base64, concatBytes, crc32, makeZip, requestInfo, requestVersion, versionDate, VERSION, Core, Views, limits: { MAX_CAPTURE_BYTES, MAX_SESSION_BYTES, MAX_DOM_BYTES, MAX_EXPORT_BYTES } };
     return;
   }
   if (window.top !== window.self) return;
@@ -949,6 +989,17 @@ return module.exports; })();
     storageFailed: false, job: null, jobController: null, jobRunning: false, selectedOrg: null,
     lastNotice: observationEnabled() ? '正在保存本页加载的数据；历史覆盖尚未核验。' : '页面采集尚未开启。可手动读取当前会话，或开启后浏览各产品。'
   };
+  // Version evidence is in-memory, tab-local and learned only from a successful
+  // observed same-origin GET. Never load versions from historical archives.
+  let learnedCodeVersion=null, codeVersionConflict=false;
+  function observeCodeVersion(info,url,status){
+    if(!state.recording||authPage()||info.method!=='GET'||!codeReadRoute(info.rawUrl)||!codeReadRoute(url)||status<200||status>=300)return;
+    try{if(Core.canonicalUrl(info.rawUrl)!==Core.canonicalUrl(url))return;}catch(_){return;}
+    const v=versionDate(info.apiVersion);
+    if(!v)return;
+    if(learnedCodeVersion&&learnedCodeVersion!==v)codeVersionConflict=true;
+    else learnedCodeVersion=v;
+  }
   let databasePromise, panel, titleBox, statusBox, countBox, captureSwitch, exportButton, runSelect;
   let orgSelect, productSelect, readButton, currentButton, pauseButton, resumeButton, jobStatus, maxPagesInput, assetsInput, archivedInput;
   const UI_EN = Object.freeze({"把你的 Claude 历史带走。": "Take your Claude history with you.", "Chat、Code、Duet、项目、作品与计划。私有归档，不上传。": "Chat, Code, Duet, projects, artifacts and schedules. Local archives, no uploads.", "全部产品（已发现）": "All discovered products", "未分类": "Unclassified", "未绑定组织（仅观察到的来源）": "No workspace bound (observed sources only)", "产品范围": "Products", "组织": "Workspace", "工作区": "Workspace", "高级设置": "Advanced", "每轮读取额度": "Requests per round", "读取额度预设": "Request budget presets", "本轮读取页数上限": "Request budget", "50 次": "50", "200 次": "200", "1,000 次": "1,000", "自定义": "Custom", "读取尝试（含重试，不含附件）；每次续作追加本轮额度，单任务累计最多 5,000 次。": "Attempts include retries, not assets. Resume adds this allowance, up to 5,000 per job.", "包含归档会话": "Include archived chats", "包含已观察到的归档筛选": "Include observed archive filters", "保存可读取的附件": "Save available attachments", "取回受支持的同源资产（其余引用列出缺口）": "Retrieve supported same-origin assets; report other references", "仅读取已发现的入口和受支持的同源资产。续作保留原任务的产品和附件设置。": "Reads reviewed/discovered routes and supported same-origin assets. Resume retains the original job options.", "记录当前页面": "Record visible page", "容量保护：单响应 32 MiB · 每批 64 MiB · 页面观察 8 MiB。达到上限先导出，再按断点续作。": "Limits: 32 MiB per response, 64 MiB per batch, 8 MiB DOM. Export before resuming.", "历史批次与续作": "History & resume", "导出批次": "Export batch", "批次": "Batch", "继续任务": "Resume job", "恢复所选批次断点": "Resume selected batch", "刷新列表": "Refresh list", "刷新批次列表": "Refresh batches", "历史批次不证明当前账号身份；续作前核对工作区。": "Historical batches do not prove the current account. Check workspace before resuming.", "合并多个本地批次": "Combine local batches", "取消合并选择": "Clear selection", "从最近 100 个批次中明确选择最多 40 个。可能含不同工作区；仅合并文件，不合并身份。": "Select up to 40 of the latest 100 batches. Different workspaces may be present; identities remain separate.", "Independent utility · 私有保存 · 仅限授权可读内容": "Independent utility · Local storage · Authorized content only", "导出格式": "Export format", "格式": "Format", "ZIP · 完整采集包（推荐）": "ZIP · Raw + reading views (recommended)", "Markdown · 阅读版": "Markdown · Reading view", "JSONL · AI 记录": "JSONL · AI records", "JSON · 原始采集": "JSON · Raw capture", "收集历史": "Collect history", "读取已观察入口": "Read discovered sources", "下载归档": "Download archive", "导出所选批次": "Download selected batches", "仅当前会话": "Current conversation", "读取当前会话": "Read current conversation", "暂停读取": "Pause reading", "暂停页面采集": "Pause observation", "开始页面采集": "Enable observation", "准备就绪 · 历史覆盖未核验": "Ready · Historical coverage unverified", "尚未观察到响应。可直接收集当前产品的已核对目录；或开启采集后刷新。": "No responses observed yet. Collect the reviewed catalogue for this product, or enable observation and refresh.", "尚未观察到响应。开启采集并刷新，或尝试读取当前会话。": "No responses observed yet. Enable observation and refresh, or try the current conversation.", "已保存页面请求不等于全部历史；导出时检查覆盖报告。": "Saved requests do not establish full history. Check coverage when exporting.", "正在保存本页加载的数据；历史覆盖尚未核验。": "Saving observed responses on this page; historical coverage unverified.", "页面采集尚未开启。可手动读取当前会话，或开启后浏览各产品。": "Observation is off. Read the current conversation or enable observation and visit product pages.", "本标签页采集已开启；刷新以观察初始请求。": "Observation enabled for this tab. Refresh to capture initial requests.", "已暂停页面的新请求采集；主动读取队列需单独暂停。": "New page observations paused. Pause an active read queue separately.", "Duet 当前线程不能由页面地址唯一识别；请使用收集历史。": "Duet thread is not uniquely identified by the page URL. Use Collect history.", "没有已发现的入口；开启页面采集后刷新或打开对应产品。": "No discovered source. Enable observation and refresh, or visit the target product.", "没有已观察到的可读取入口；请核对会话与工作区。": "No observed readable source. Check the conversation and workspace.", "正在按队列读取；每页保存后再推进断点。": "Reading queued sources; each page is saved before advancing.", "读取已停在断点；已保存部分可以导出。": "Reading paused at a checkpoint; saved data can be exported.", "本轮读取已结束；请查看缺口，账号历史完整性仍未核验。": "This round ended. Check gaps; account history remains unverified.", "正在检查所选批次大小…": "Checking selected batch sizes…", "已记录页面观察；DOM 不是原始会话全量。": "Visible page recorded. DOM is not a full conversation export.", "未选择合并批次": "No combined batches selected", "下载：当前批次": "Download: current batch", "准备就绪": "Ready", "正在收集": "Collecting", "已暂停 · 可续作": "Paused · resumable", "达到本轮读取额度": "Round budget reached", "服务限流 · 等待后续作": "Rate limited · wait to resume", "访问失效 · 停止读取": "Access denied · stopped", "读取受阻": "Blocked", "本地保存异常": "Local storage error", "已发现的读取队列结束": "Discovered queue exhausted", "读取结束 · 有缺口": "Finished · gaps remain", "Claude Export · 已暂停": "Claude Export · Paused", "Claude Export · 页面观察中": "Claude Export · Observing", "Claude Export · 观察暂停": "Claude Export · Observation paused", "Claude Export · 读取中": "Claude Export · Reading", "切换语言": "Language", "English / 中文": "English / 中文"});
@@ -1188,12 +1239,17 @@ return module.exports; })();
     if (!(asset ? Core.isAssetUrl(url) : Core.isReadUrl(url))) throw new Core.SuiteError('scope_rejected', '读取地址不在内容白名单');
     if (state.storageFailed) throw new Core.SuiteError('storage_failed', '本地存储不可用');
     if (state.bytesThisPage >= MAX_SESSION_BYTES) throw new Core.SuiteError('budget', '本批次字节预算已用完；先导出并刷新后继续断点');
+    const headers={Accept:asset?'*/*':'application/json'};
+    if(!asset&&codeReadRoute(url)){
+      if(codeVersionConflict)throw new Core.SuiteError('api_version_conflict','版本证据相互冲突');
+      if(learnedCodeVersion)headers['anthropic-version']=learnedCodeVersion;
+    }
     const record = beginCapture({ rawUrl: url, method: 'GET', explicit: true }, asset ? 'asset' : 'fetch');
     const controller = new AbortController(), abort = () => controller.abort();
     if (options.signal) { if (options.signal.aborted) controller.abort(); else options.signal.addEventListener('abort', abort, { once:true }); }
     const timer = setTimeout(abort, 45000);
     try {
-      const response = await Reflect.apply(originalFetch, window, [url, { method:'GET', credentials:'same-origin', redirect:'error', cache:'no-store', referrerPolicy:'no-referrer', headers:{ Accept:asset?'*/*':'application/json' }, signal:controller.signal }]);
+      const response = await Reflect.apply(originalFetch, window, [url, { method:'GET', credentials:'same-origin', redirect:'error', cache:'no-store', referrerPolicy:'no-referrer', headers, signal:controller.signal }]);
       if (response.url && Core.canonicalUrl(response.url) !== Core.canonicalUrl(url)) throw new Core.SuiteError('redirect_rejected', '响应改变了 URL；不继续读取');
       const result = await recordFetch(record, response, true);
       if (!result.persisted || state.storageFailed) throw new Core.SuiteError('storage_failed', '响应未完整持久化');
@@ -1300,6 +1356,8 @@ return module.exports; })();
       const job=Core.validateJob(run.job);
       state.selectedOrg=orgSelect.value || null;
       if (job.scope && !state.selectedOrg) { await selectedRunContext(); return; }
+      if(job.issues.some(i=>i.code==='api_version_required')&&(!learnedCodeVersion||codeVersionConflict))
+        throw new Error('尚无已确认的 API 版本；开启观察并刷新当前页面后再继续。');
       const allowance = requestedBudget();
       if (job.read_count >= 5000 && job.queue.length) throw new Error('此任务已达到 5,000 次累计读取保护上限；请先导出已有数据。不能通过恢复绕过保护。');
       job.options.maxPages = Math.min(5000, job.read_count + allowance);
@@ -1477,8 +1535,10 @@ return module.exports; })();
     try {
       const info = { ...requestInfo(args[0], args[1]), startedAt };
       if (state.recording && !authPage() && allowedUrl(info.rawUrl)) {
+        if(info.method==='GET'&&codeReadRoute(info.rawUrl))info.apiVersion=requestVersion(args[0],args[1]);
         const record = beginCapture(info, 'fetch');
         promise.then(response => {
+          observeCodeVersion(info,response.url,response.status);
           if (response.url && !allowedUrl(response.url)) {
             failCapture(record, 'redirect_out_of_scope', '响应重定向至采集范围之外；未读取或保存响应正文。').catch(() => {}); return;
           }
@@ -1504,6 +1564,18 @@ return module.exports; })();
     const value = Reflect.apply(originalOpen, this, arguments);
     xhrMeta.set(this, { method: String(method || 'GET').toUpperCase(), rawUrl: String(url), generation: ++xhrGeneration });
     return value;
+  }
+  const originalSetHeader=XMLHttpRequest.prototype.setRequestHeader;
+  function wrappedSetHeader(name,value){
+    const result=Reflect.apply(originalSetHeader,this,arguments);
+    try{
+      const prior=xhrMeta.get(this);
+      if(prior&&state.recording&&!authPage()&&prior.method==='GET'&&codeReadRoute(prior.rawUrl)&&typeof name==='string'&&name.toLowerCase()==='anthropic-version'){
+        prior.apiVersion=prior.apiVersionSeen?null:versionDate(value);
+        prior.apiVersionSeen=true;
+      }
+    }catch(_){}
+    return result;
   }
   function freezeXhr(xhr) {
     // Called at readystatechange(DONE), before ordinary load handlers, with a
@@ -1573,6 +1645,7 @@ return module.exports; })();
             binding.closed = true; binding.cleanup(); xhrBindings.delete(xhr);
             failCapture(record, 'xhr_snapshot_failed', 'XHR 响应观察失败；未重放请求。').catch(() => {}); return;
           }
+          observeCodeVersion(prior,frozen.url,frozen.status);
           binding.frozen = true; binding.cleanup(); xhrBindings.delete(xhr);
           recordXhr(record, frozen).catch(() => {});
         };
@@ -1597,6 +1670,7 @@ return module.exports; })();
     }
   }
   XMLHttpRequest.prototype.open = wrappedOpen; XMLHttpRequest.prototype.send = wrappedSend;
+  if(typeof originalSetHeader==='function')XMLHttpRequest.prototype.setRequestHeader=wrappedSetHeader;
 
   function elementText(element) { return (element.innerText || element.textContent || '').replace(/\r\n/g, '\n'); }
   function snapshotDom() {

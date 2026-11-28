@@ -549,3 +549,47 @@ test('v0.6 Duet catalogue follows channels and linked sessions, not a general Co
   const seeds=C.seedsFromObserved([{method:'GET',url:origin+'/v1/code/sessions/session_unrelated/events',id:'unrelated'}],origin+'/duet',null,{products:['duet']});
   assert.deepEqual(seeds,[]);
 });
+
+
+test('v0.6.1 missing version response retains the actual queue and stops without probing',async()=>{
+  const h=harness((url,n)=>n===1?{status:400,body:{type:'error',error:{type:'invalid_request_error',message:'anthropic-version: header is required'}}}:{body:eventBody});
+  const job=Core.createJob([EVENT],{products:['cloud_sessions']});
+  await Core.runJob(job,h.io);
+  assert.equal(job.status,'blocked');assert.equal(h.calls.length,1);
+  assert.equal(job.queue.length,1);assert.equal(job.done.length,0);
+  assert.equal(job.receipts[0].status,400);
+  assert.equal(job.receipts[0].persisted,true);
+  assert.equal(job.receipts[0].outcome,'rejected');
+  assert.ok(job.issues.some(i=>i.code==='api_version_required'));
+  await Core.runJob(job,h.io);
+  assert.equal(h.calls.length,2);assert.equal(job.done.length,1);
+  assert.equal(job.queue.length,0);
+  assert.equal(job.coverage,'partial');
+});
+test('v0.6.1 wrapped channel metadata follows exact channel and overview session references',()=>{
+  const url=ORIGIN+'/v1/code/channels/channel_fixture';
+  const d=Core.describeEndpoint(url);
+  const payload={channel:{id:'channel_fixture',channel_session_id:'cse_fixture_main',overview_session_id:'cse_fixture_overview',last_timeline_seq:'100'}};
+  const refs=Core.references(payload,d,url,{products:['duet'],scope:null});
+  assert.deepEqual(new Set(refs.reads.map(r=>new URL(r.url).pathname)),new Set([
+    '/v1/code/sessions/cse_fixture_main/events','/v1/code/sessions/cse_fixture_overview/events',
+    '/v1/code/channels/channel_fixture/messages','/v1/code/aibo/channels/channel_fixture/tasks'
+  ]));
+  const wrong=Core.references({channel:{...payload.channel,id:'wrong_channel'}},d,url,{products:['duet'],scope:null});
+  assert.equal(wrong.reads.length,0);
+});
+test('v0.6.1 wrapped session identity can discover its own events without unrelated IDs',()=>{
+  const url=ORIGIN+'/v1/code/sessions/session_fixture';
+  const d=Core.describeEndpoint(url);
+  const refs=Core.references({response_shape:{id:'session_fixture',title:'synthetic'}},d,url,{products:['cloud_sessions'],scope:null});
+  assert.equal(refs.reads.length,1);assert.match(refs.reads[0].url,/session_fixture\/events/);
+  assert.equal(Core.references({response_shape:{id:'different_session'}},d,url,{products:['cloud_sessions'],scope:null}).reads.length,0);
+});
+test('v0.6.1 opaque resume token stays unverified, not an invented next request',()=>{
+  const url=ORIGIN+'/v1/code/sessions?limit=50';
+  for(const body of [{data:[{id:'session_fixture'}],resume_token:'opaque_fixture'},{data:[],resume_token:'opaque_fixture',has_more:false}]){
+    const result=page(body,url);
+    assert.equal(result.next,null);assert.equal(result.state,'unverified');
+    assert.ok(result.warnings.includes('resume_token_contract_unknown'));
+  }
+});

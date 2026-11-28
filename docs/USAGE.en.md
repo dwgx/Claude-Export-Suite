@@ -41,3 +41,8 @@ Verification checks the exact SHA256SUMS member set and each member's bytes with
 - Want account-provided data? Claude Settings > Privacy > Export data is an independent official backup path. It does not include original uploaded files per the help article.
 
 Archives are private, unencrypted, and may contain sensitive or hostile content. Never upload them automatically. All live-account coverage remains unverified until a real product-by-product acceptance is performed.
+
+
+### Live version compatibility (0.6.1)
+
+Only the exact non-secret anthropic-version date is observed in memory after a successful same-origin Code GET while observation is enabled. No other header value is collected or replayed. If the server reports the required version missing, the queue stops; enable observation and refresh before resuming. Conflicting observed versions stop active reads. The opaque resume_token in session responses is preserved but its continuation contract is not inferred. Actual account coverage remains unverified.

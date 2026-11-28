@@ -203,6 +203,7 @@ function harness(fetchImpl, options = {}) {
     open(method, url) { this.readyState = 1; this.method = method; this.url = url; this.responseText = ''; this.response = null; return 'open-result'; }
     send(body) { this.sentBody = body; return 'send-result'; }
     getResponseHeader() { return 'application/json'; }
+    setRequestHeader(name,value) { this.lastHeader = [name,value]; return 'header-result'; }
   }
   const dom = fakeDocument(downloads, blobs, options.mount);
   const prefs = new Map(options.consent === false ? [] : [['claude-export-suite.observe.v1','yes']]);
@@ -210,7 +211,7 @@ function harness(fetchImpl, options = {}) {
   const window = { fetch: fetchImpl, sessionStorage:{getItem:k=>prefs.get(k)||null,setItem:(k,v)=>prefs.set(k,String(v))} }; window.top = window; window.self = window;
   const context = vm.createContext({
     window, document: dom.document, location: new FixtureURL(options.location || 'https://claude.ai/duet?pane=tasks'), indexedDB,
-    XMLHttpRequest: FakeXhr, URL: FixtureURL, Request, Response, Blob, ReadableStream,
+    XMLHttpRequest: FakeXhr, URL: FixtureURL, Request, Response, Headers, Blob, ReadableStream,
     TextEncoder, TextDecoder, Uint8Array, ArrayBuffer, DataView, crypto: webcrypto, AbortController,
     MutationObserver: class { observe() {} },
     setTimeout(fn, delay) { const timer = setTimeout(fn, delay); if (delay >= 60000) timer.unref(); return timer; },
@@ -887,4 +888,56 @@ test('v0.6 English startup exposes the same working controls without collecting 
   h.button('Collect history').click();
   await until(()=>currentJob(h)?.queue.length===0&&!h.button('Current conversation').disabled,5000);
   assert.equal(calls,1);
+});
+
+
+test('v0.6.1 only exact valid protocol dates are read from header shapes',()=>{
+  const h={'Anthropic-Version':'2025-01-01'};
+  Object.defineProperty(h,'authorization',{enumerable:true,get(){throw Error('unrelated header value read');}});
+  assert.equal(core.requestVersion(API,{headers:h}),'2025-01-01');
+  assert.equal(core.requestVersion(API,{headers:[['ANTHROPIC-VERSION','2025-01-01'],['other','fixture']]}),'2025-01-01');
+  assert.equal(core.requestVersion(new Request(API,{headers:{'anthropic-version':'2025-01-01'}}),{}),'2025-01-01');
+  assert.equal(core.requestVersion(API,{headers:new Headers({'anthropic-version':'2025-01-01'})}),'2025-01-01');
+  assert.equal(core.requestVersion(API,{headers:[['anthropic-version','2025-01-01'],['Anthropic-Version','2025-01-02']]}),null);
+  for(const val of ['2025-02-30','arbitrary text','2025-01-01,2025-01-02','2025-1-01','2025-01-01\n'])assert.equal(core.versionDate(val),null);
+});
+test('v0.6.1 successful observed version is reused only on explicit Code reads',async()=>{
+  const calls=[];
+  const h=harness(async(input,init)=>{calls.push({url:String(input),headers:init?.headers||{}});return responseFor(input,{data:[],next_cursor:null});},{mount:true,location:'https://claude.ai/duet?pane=tasks'});
+  await mounted(h);
+  await (await h.window.fetch(API,{headers:{'anthropic-version':'2025-01-01','authorization':'synthetic-test-only'}})).arrayBuffer();
+  await until(()=>captures(h).some(r=>r.finished_at));
+  h.control('产品范围').value='duet';h.button('读取已观察入口').click();
+  await jobStopped(h);
+  assert.equal(calls.length,2);
+  assert.deepEqual(Object.keys(calls[1].headers).sort(),['Accept','anthropic-version'].sort());
+  assert.equal(calls[1].headers['anthropic-version'],'2025-01-01');
+  assert.ok(!JSON.stringify(captures(h)).includes('synthetic-test-only'));
+  assert.ok(!JSON.stringify(captures(h)).includes('2025-01-01'));
+});
+test('v0.6.1 observed version conflicts stop before an additional explicit GET',async()=>{
+  const calls=[];
+  const h=harness(async(input,init)=>{calls.push({url:String(input),headers:init?.headers||{}});return responseFor(input,{data:[],next_cursor:null});},{mount:true,location:'https://claude.ai/duet?pane=tasks'});
+  await mounted(h);
+  for(const v of ['2025-01-01','2025-01-02'])await (await h.window.fetch(API,{headers:{'anthropic-version':v}})).arrayBuffer();
+  await until(()=>captures(h).length===2&&captures(h).every(c=>c.finished_at));
+  h.control('产品范围').value='duet';h.button('读取已观察入口').click();
+  const job=await jobStopped(h);
+  assert.equal(calls.length,2);assert.equal(job.status,'blocked');assert.equal(job.queue.length,1);
+  assert.ok(job.issues.some(i=>i.code==='api_version_conflict'));
+});
+test('v0.6.1 XHR observes just its successful version and preserves native header behavior',async()=>{
+  const calls=[];
+  const h=harness(async(input,init)=>{calls.push(init?.headers||{});return responseFor(input,{data:[],next_cursor:null});},{mount:true,location:'https://claude.ai/duet?pane=tasks'});
+  await mounted(h);
+  const xhr=new h.FakeXhr();
+  xhr.open('GET',API);
+  assert.equal(xhr.setRequestHeader('Anthropic-Version','2025-01-01'),'header-result');
+  assert.equal(xhr.setRequestHeader('Authorization','synthetic-only'),'header-result');
+  xhr.send();xhr.responseURL=API;xhr.responseText=JSON.stringify({data:[],next_cursor:null});nativeXhrEnd(xhr);
+  await until(()=>captures(h).some(r=>r.finished_at));
+  h.control('产品范围').value='duet';h.button('读取已观察入口').click();
+  await jobStopped(h);
+  assert.equal(calls.length,1);assert.equal(calls[0]['anthropic-version'],'2025-01-01');
+  assert.ok(!JSON.stringify(captures(h)).includes('synthetic-only'));
 });

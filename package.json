@@ -1,6 +1,6 @@
 {
   "name": "claude-export-suite",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "description": "Independent local archive utility for observed Claude web content",
   "license": "MIT",

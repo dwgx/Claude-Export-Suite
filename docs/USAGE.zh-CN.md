@@ -1,6 +1,6 @@
 # 使用指南
 
-Claude Export Suite v0.6.0 预览版。它是运行在 Claude 网页中的 Tampermonkey 浮窗，而不是独立网站客户端。
+Claude Export Suite v0.6.1 预览版。它是运行在 Claude 网页中的 Tampermonkey 浮窗，而不是独立网站客户端。
 
 ## 第一次安装
 
@@ -56,3 +56,7 @@ Claude Export Suite v0.6.0 预览版。它是运行在 Claude 网页中的 Tampe
     python archive.py combined.zip --verify
 
 严格校验不解压文件。旧无 SHA256SUMS 输入可导入但不能通过严格验证；合并包不是浏览器断点。
+
+### v0.6.1 实际接口兼容
+
+仅在开启观察时，从成功的同源 Code GET 中获取非敏感 anthropic-version 日期，留在当前标签页内存，不复制其他请求头或凭据。服务返回版本缺失错误时停止读取并保留断点，开启观察并刷新后再续作；版本证据冲突时停止。原始 resume_token 会保留，但不猜测其请求参数，覆盖仍标缺口。真实账号完整性尚未验收。
